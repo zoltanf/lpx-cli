@@ -1,0 +1,25 @@
+# Binaries
+/lpx
+/lpx-*
+*.exe
+*.test
+*.out
+
+# Coverage
+coverage.*
+
+# GoReleaser
+/dist/
+
+# Local config (in case someone runs lpx with LPX_CONFIG_DIR pointing here)
+/.lpx-cli/
+*.env
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*~
+
+# macOS
+.DS_Store

@@ -1,0 +1,60 @@
+version: 2
+
+project_name: lpx
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: lpx
+    main: ./cmd/lpx
+    binary: lpx
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+    ldflags:
+      - -s -w
+      - -X github.com/zoltanf/lpx-cli/cli.Version={{ .Version }}
+      - -X github.com/zoltanf/lpx-cli/cli.Commit={{ .ShortCommit }}
+      - -X github.com/zoltanf/lpx-cli/cli.BuildDate={{ .Date }}
+
+archives:
+  - id: default
+    name_template: >-
+      lpx_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^test:'
+      - '^chore:'
+
+release:
+  draft: false
+  prerelease: auto
