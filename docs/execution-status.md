@@ -8,8 +8,8 @@ spec-compliance review and a code-quality review; commit per task.
 
 | # | Task | Milestone | Status |
 |---|------|-----------|--------|
-| T1 | Output layer: `-o table\|json\|yaml\|csv` + `-q` JMESPath, TTY auto-detect | M1 | pending |
-| T2 | Secure Note templates + serialize/parse round-trip | M2 (pure logic) | pending |
+| T1 | Output layer: `-o table\|json\|yaml\|csv` + `-q` JMESPath, TTY auto-detect | M1 | done (`fd91c49`) |
+| T2 | Secure Note templates + serialize/parse round-trip | M2 (pure logic) | in-progress |
 | T3 | Vault session persistence + `login`/`status`/`logout` | M1 | pending |
 | T4 | `vault ls` + `vault show` | M1 | pending |
 | T5 | Secure Note / item creation: `vault add` | M2 | pending |

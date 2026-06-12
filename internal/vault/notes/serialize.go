@@ -1,23 +1,97 @@
 package notes
 
-import "errors"
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
 
-// ErrNotImplemented is returned by every M0 stub in this package.
-var ErrNotImplemented = errors.New("not implemented yet — see project plan milestone M2")
+// privateKeyField is the one templated field (SSH Key only) whose value may
+// span multiple lines on the wire, encoded with literal `\n` escapes so it
+// stays on a single physical line (upstream notes.c, note_field_is_multiline).
+const privateKeyField = "Private Key"
+
+// sshKeyNoteType is the display name of the template that carries the
+// multi-line Private Key field.
+const sshKeyNoteType = "SSH Key"
 
 // Serialize renders a Secure Note's structured fields into the "extra" body
-// string that LastPass expects, ready for AES-CBC encryption.
+// string that LastPass expects, ready for AES-CBC encryption:
 //
 //	NoteType:<Type Name>
 //	Language:en-US
 //	<FieldName>:<single-line value>
 //	Notes:<free-text body, may contain newlines>
 //
-// Rules (per project plan §6.1): NoteType line first; Language always included;
-// empty templated fields are omitted; Notes is multi-line; SSH Key's Private
-// Key field is also multi-line and uses escaped \n.
+// noteType is the template display name (e.g. "SSH Key"). fields is keyed by
+// field name; keys matching the template are written first in template order,
+// remaining (custom) keys follow in sorted order so output is deterministic.
+// Fields with empty values are omitted entirely, as is the Notes line when
+// notesBody is empty. Line endings are Unix \n and no trailing newline is
+// appended after the Notes body — it is preserved byte-for-byte.
 //
-// M0: stub.
-func Serialize(_ string, _ map[string]string, _ string) (string, error) {
-	return "", ErrNotImplemented
+// For SSH Key notes, real newlines in the Private Key value are escaped to
+// the two-character sequence `\n` so the field stays on one line; Parse
+// reverses this.
+//
+// Serialize returns an error if noteType is not a known template name, if a
+// field name contains ':' or a newline or collides with the reserved
+// NoteType/Language/Notes lines, or if any other single-line field value
+// contains a newline.
+func Serialize(noteType string, fields map[string]string, notesBody string) (string, error) {
+	tmpl, ok := TemplateByName(noteType)
+	if !ok {
+		return "", fmt.Errorf("unknown note type %q", noteType)
+	}
+
+	for name, value := range fields {
+		switch name {
+		case "NoteType", "Language", "Notes":
+			return "", fmt.Errorf("field name %q is reserved", name)
+		}
+		if strings.ContainsAny(name, ":\n") {
+			return "", fmt.Errorf("field name %q must not contain ':' or newline", name)
+		}
+		multiline := noteType == sshKeyNoteType && name == privateKeyField
+		if !multiline && strings.Contains(value, "\n") {
+			return "", fmt.Errorf("field %q: value must not contain a newline", name)
+		}
+	}
+
+	lines := []string{"NoteType:" + noteType, "Language:en-US"}
+
+	appendField := func(name string) {
+		value := fields[name]
+		if value == "" {
+			return
+		}
+		if noteType == sshKeyNoteType && name == privateKeyField {
+			value = strings.ReplaceAll(value, "\n", `\n`)
+		}
+		lines = append(lines, name+":"+value)
+	}
+
+	templated := make(map[string]bool, len(tmpl.Fields))
+	for _, name := range tmpl.Fields {
+		templated[name] = true
+		if _, ok := fields[name]; ok {
+			appendField(name)
+		}
+	}
+
+	custom := make([]string, 0, len(fields))
+	for name := range fields {
+		if !templated[name] {
+			custom = append(custom, name)
+		}
+	}
+	sort.Strings(custom)
+	for _, name := range custom {
+		appendField(name)
+	}
+
+	if notesBody != "" {
+		lines = append(lines, "Notes:"+notesBody)
+	}
+	return strings.Join(lines, "\n"), nil
 }
