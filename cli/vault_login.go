@@ -1,21 +1,138 @@
 package cli
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
 
+	"github.com/ansd/lastpass-go"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/zoltanf/lpx-cli/internal/auth"
 )
+
+// vaultLoginFlags holds the flag values of `lpx vault login`.
+var vaultLoginFlags struct {
+	OTP   string
+	Trust bool
+}
 
 var vaultLoginCmd = &cobra.Command{
 	Use:   "login [username]",
 	Short: "Log into a LastPass vault (interactive prompts for password + TOTP)",
-	Long:  "Prompts for password and TOTP, derives the encryption key, and persists the session to the lpx config directory. Implemented in milestone M1.",
+	Long:  "Prompts for the master password (and a one-time password when the account requires MFA), derives the encryption key, and persists the session to the lpx config directory. The password is never accepted via flag; pipe it on stdin for scripting.",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return errors.New("not implemented yet — see project plan milestone M1")
+		return runVaultLogin(cmd, args)
 	},
 }
 
 func init() {
+	vaultLoginCmd.Flags().StringVar(&vaultLoginFlags.OTP, "otp", "", "one-time password (TOTP) for accounts with MFA")
+	vaultLoginCmd.Flags().BoolVar(&vaultLoginFlags.Trust, "trust", false, "mark this device as trusted so future logins skip MFA")
 	vaultCmd.AddCommand(vaultLoginCmd)
+}
+
+// otpRequiredCauses are the lastpass AuthenticationError causes that mean the
+// account needs a one-time password as second factor.
+var otpRequiredCauses = []string{
+	"googleauthrequired",
+	"otprequired",
+	"microsoftauthrequired",
+	"yubikeyrequired",
+	"sesameotprequired",
+}
+
+// runVaultLogin implements `lpx vault login`. Prompts go to stderr so stdout
+// stays clean for scripting.
+func runVaultLogin(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	in := bufio.NewReader(cmd.InOrStdin())
+
+	username := ""
+	if len(args) == 1 {
+		username = args[0]
+	} else {
+		u, err := readLine(cmd, in, "Username: ")
+		if err != nil {
+			return fmt.Errorf("read username: %w", err)
+		}
+		username = u
+	}
+
+	password, err := readPassword(cmd, in, "Password: ")
+	if err != nil {
+		return fmt.Errorf("read password: %w", err)
+	}
+
+	stored, _, err := auth.Login(ctx, username, password, vaultLoginFlags.OTP, vaultLoginFlags.Trust)
+	if err != nil {
+		if vaultLoginFlags.OTP == "" && isOTPRequired(err) && stdinIsTerminal(cmd) {
+			otp, perr := readLine(cmd, in, "One-time password: ")
+			if perr != nil {
+				return fmt.Errorf("read one-time password: %w", perr)
+			}
+			stored, _, err = auth.Login(ctx, username, password, otp, vaultLoginFlags.Trust)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s.\n", stored.Username)
+	return nil
+}
+
+// isOTPRequired reports whether err is a lastpass authentication error whose
+// cause means a one-time password is required as second factor.
+func isOTPRequired(err error) bool {
+	var authErr *lastpass.AuthenticationError
+	if !errors.As(err, &authErr) {
+		return false
+	}
+	msg := strings.ToLower(authErr.Error())
+	for _, cause := range otpRequiredCauses {
+		if strings.Contains(msg, cause) {
+			return true
+		}
+	}
+	return false
+}
+
+// stdinIsTerminal reports whether the command's input stream is an
+// interactive terminal.
+func stdinIsTerminal(cmd *cobra.Command) bool {
+	f, ok := cmd.InOrStdin().(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// readLine prints prompt to stderr and reads one line from in, trimming the
+// trailing newline. EOF with a non-empty line is accepted (piped input
+// without a final newline).
+func readLine(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, error) {
+	fmt.Fprint(cmd.ErrOrStderr(), prompt)
+	line, err := in.ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// readPassword prints prompt to stderr and reads a secret: without local echo
+// when stdin is a terminal, otherwise as a plain line (scripting/tests).
+func readPassword(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, error) {
+	if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprint(cmd.ErrOrStderr(), prompt)
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(cmd.ErrOrStderr())
+		if err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
+	return readLine(cmd, in, prompt)
 }

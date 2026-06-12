@@ -1,5 +1,10 @@
 package auth
 
+import "errors"
+
+// ErrNotImplemented is returned by stubs that land in a later milestone.
+var ErrNotImplemented = errors.New("not implemented yet — see project plan milestone M5")
+
 // EnterpriseCreds holds the company-id + provisioning-hash needed to call the
 // LastPass Enterprise admin API.
 type EnterpriseCreds struct {
