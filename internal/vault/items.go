@@ -22,6 +22,8 @@ import (
 const secureNoteURL = "http://sn"
 
 // Item is the lpx view of a vault account, shaped for output rendering.
+// The json tags exist for potential future direct rendering of Items; the
+// current renderers go through cli's lsRow (ls) and Detail (show) instead.
 type Item struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
@@ -126,10 +128,11 @@ func joinPath(segments ...string) string {
 }
 
 // rfc3339FromUnix converts a unix-seconds string (LastPass server timestamp)
-// to RFC3339 UTC. Empty or unparsable input yields "".
+// to RFC3339 UTC. Empty, unparsable, or non-positive input yields "" —
+// LastPass uses "0" for never-set timestamps.
 func rfc3339FromUnix(s string) string {
 	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
+	if err != nil || n <= 0 {
 		return ""
 	}
 	return time.Unix(n, 0).UTC().Format(time.RFC3339)
@@ -188,8 +191,8 @@ func (e *NotFoundError) Error() string {
 }
 
 // Find resolves idOrName against items: exact ID match first, then exact
-// FullPath match, then case-insensitive exact Name match. Multiple name
-// matches are an error listing the candidates; no match yields a
+// FullPath match, then case-insensitive exact Name match. Multiple path or
+// name matches are an error listing the candidates; no match yields a
 // *NotFoundError.
 func Find(items []Item, idOrName string) (Item, error) {
 	for _, it := range items {
@@ -197,15 +200,17 @@ func Find(items []Item, idOrName string) (Item, error) {
 			return it, nil
 		}
 	}
-	for _, it := range items {
-		if it.FullPath == idOrName {
-			return it, nil
-		}
-	}
 	var matches []Item
 	for _, it := range items {
-		if strings.EqualFold(it.Name, idOrName) {
+		if it.FullPath == idOrName {
 			matches = append(matches, it)
+		}
+	}
+	if len(matches) == 0 {
+		for _, it := range items {
+			if strings.EqualFold(it.Name, idOrName) {
+				matches = append(matches, it)
+			}
 		}
 	}
 	switch len(matches) {
@@ -219,6 +224,24 @@ func Find(items []Item, idOrName string) (Item, error) {
 		fmt.Fprintf(&b, "\n  %s  %s", m.ID, m.FullPath)
 	}
 	return Item{}, fmt.Errorf("%q is ambiguous — use the ID:%s", idOrName, b.String())
+}
+
+// FindAccount resolves idOrName with Find's rules and returns the matching
+// original *lastpass.Account: the write paths (edit, rm) must flow from the
+// library's Account, not from lpx's read-only view structs.
+func FindAccount(accounts []*lastpass.Account, idOrName string) (*lastpass.Account, error) {
+	it, err := Find(FromAccounts(accounts), idOrName)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range accounts {
+		if a.ID == it.ID {
+			return a, nil
+		}
+	}
+	// Unreachable: Find only returns items derived from accounts, and the
+	// ID tier matches the first account with that ID, just like this loop.
+	return nil, &NotFoundError{Query: idOrName}
 }
 
 // Sort orders items by FullPath, case-insensitive and stable: items whose

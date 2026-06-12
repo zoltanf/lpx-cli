@@ -3,7 +3,6 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/zoltanf/lpx-cli/internal/auth"
 	"github.com/zoltanf/lpx-cli/internal/output"
 	"github.com/zoltanf/lpx-cli/internal/vault"
 )
@@ -43,18 +42,9 @@ func init() {
 
 // runVaultLs implements `lpx vault ls`: fetch, convert, filter, sort, render.
 func runVaultLs(cmd *cobra.Command, glob string) error {
-	format, err := output.ParseFormat(GlobalFlags.OutputFormat)
+	format, accounts, err := vaultAccounts(cmd)
 	if err != nil {
 		return err
-	}
-	ctx := cmd.Context()
-	client, _, err := auth.VaultClient(ctx)
-	if err != nil {
-		return err
-	}
-	accounts, err := client.Accounts(ctx)
-	if err != nil {
-		return auth.TranslateVaultError(err)
 	}
 	items, err := vault.Filter(vault.FromAccounts(accounts), glob)
 	if err != nil {

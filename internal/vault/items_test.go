@@ -45,17 +45,12 @@ func TestFromAccountSharedFullPath(t *testing.T) {
 	}{
 		{"share+group+name", "Shared-IT", "Servers", "db01", "Shared-IT/Servers/db01"},
 		{"share+name", "Shared-IT", "", "db01", "Shared-IT/db01"},
-		{"group+name", "Servers", "", "db01", "Servers/db01"},
+		{"group+name", "", "Servers", "db01", "Servers/db01"},
 		{"name only", "", "", "db01", "db01"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			a := &lastpass.Account{Name: c.acc, Share: c.share}
-			if c.name == "group+name" {
-				a = &lastpass.Account{Name: c.acc, Group: c.share}
-			} else {
-				a.Group = c.group
-			}
+			a := &lastpass.Account{Name: c.acc, Share: c.share, Group: c.group}
 			if got := FromAccount(a).FullPath; got != c.want {
 				t.Errorf("FullPath: got %q, want %q", got, c.want)
 			}
@@ -105,6 +100,8 @@ func TestFromAccountTimestamps(t *testing.T) {
 		{"", ""},
 		{"not-a-number", ""},
 		{"12.5", ""},
+		{"0", ""},  // LastPass sends "0" for never-set timestamps
+		{"-1", ""}, // negative epochs are equally meaningless here
 	}
 	for _, c := range cases {
 		a := &lastpass.Account{Name: "x", LastModifiedGMT: c.in}
@@ -253,6 +250,33 @@ func TestFindAmbiguousListsCandidates(t *testing.T) {
 	}
 }
 
+func TestFindDuplicateFullPathAmbiguous(t *testing.T) {
+	// Two vault items can share the exact same FullPath; resolving by that
+	// path must not silently pick the first one.
+	items := []Item{
+		{ID: "1", Name: "db", FullPath: "Ops/db"},
+		{ID: "2", Name: "db", FullPath: "Ops/db"},
+	}
+	_, err := Find(items, "Ops/db")
+	if err == nil {
+		t.Fatal("Find duplicate path: expected ambiguity error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"ambiguous", "use the ID", "1", "2", "Ops/db"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("ambiguity error %q must contain %q", msg, want)
+		}
+	}
+	// Resolving by ID still works.
+	it, err := Find(items, "2")
+	if err != nil {
+		t.Fatalf("Find by ID: %v", err)
+	}
+	if it.ID != "2" {
+		t.Errorf("Find by ID: got %+v, want ID 2", it)
+	}
+}
+
 func TestFindNotFound(t *testing.T) {
 	_, err := Find(itemsFixture(), "nope")
 	if err == nil {
@@ -264,6 +288,54 @@ func TestFindNotFound(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "nope") {
 		t.Errorf("not-found error should name the query, got %q", err)
+	}
+}
+
+func accountsFixture() []*lastpass.Account {
+	return []*lastpass.Account{
+		{ID: "1", Name: "GitHub", Group: "Dev", Password: "hunter2"},
+		{ID: "2", Name: "wifi", Share: "Shared-IT", Password: "wpa2pass"},
+	}
+}
+
+func TestFindAccountByID(t *testing.T) {
+	accounts := accountsFixture()
+	a, err := FindAccount(accounts, "2")
+	if err != nil {
+		t.Fatalf("FindAccount: %v", err)
+	}
+	if a != accounts[1] {
+		t.Errorf("FindAccount by ID must return the original *Account, got %+v", a)
+	}
+}
+
+func TestFindAccountByName(t *testing.T) {
+	accounts := accountsFixture()
+	a, err := FindAccount(accounts, "github")
+	if err != nil {
+		t.Fatalf("FindAccount: %v", err)
+	}
+	if a != accounts[0] {
+		t.Errorf("FindAccount by name must return the original *Account, got %+v", a)
+	}
+}
+
+func TestFindAccountAmbiguousPropagates(t *testing.T) {
+	accounts := []*lastpass.Account{
+		{ID: "1", Name: "db", Group: "Dev"},
+		{ID: "2", Name: "DB", Group: "Ops"},
+	}
+	_, err := FindAccount(accounts, "db")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("FindAccount ambiguous: got %v, want ambiguity error", err)
+	}
+}
+
+func TestFindAccountNotFoundPropagates(t *testing.T) {
+	_, err := FindAccount(accountsFixture(), "nope")
+	var nf *NotFoundError
+	if !errors.As(err, &nf) {
+		t.Errorf("FindAccount not found: got %v, want *NotFoundError", err)
 	}
 }
 

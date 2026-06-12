@@ -3,7 +3,6 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/zoltanf/lpx-cli/internal/auth"
 	"github.com/zoltanf/lpx-cli/internal/output"
 	"github.com/zoltanf/lpx-cli/internal/vault"
 )
@@ -27,28 +26,13 @@ func init() {
 
 // runVaultShow implements `lpx vault show`: fetch, resolve, render detail.
 func runVaultShow(cmd *cobra.Command, idOrName string) error {
-	format, err := output.ParseFormat(GlobalFlags.OutputFormat)
+	format, accounts, err := vaultAccounts(cmd)
 	if err != nil {
 		return err
 	}
-	ctx := cmd.Context()
-	client, _, err := auth.VaultClient(ctx)
+	a, err := vault.FindAccount(accounts, idOrName)
 	if err != nil {
 		return err
 	}
-	accounts, err := client.Accounts(ctx)
-	if err != nil {
-		return auth.TranslateVaultError(err)
-	}
-	item, err := vault.Find(vault.FromAccounts(accounts), idOrName)
-	if err != nil {
-		return err
-	}
-	for _, a := range accounts {
-		if a.ID == item.ID {
-			return output.Render(cmd.OutOrStdout(), vault.DetailFromAccount(a), format, GlobalFlags.Query)
-		}
-	}
-	// Unreachable: Find only returns items derived from accounts.
-	return &vault.NotFoundError{Query: idOrName}
+	return output.Render(cmd.OutOrStdout(), vault.DetailFromAccount(a), format, GlobalFlags.Query)
 }
