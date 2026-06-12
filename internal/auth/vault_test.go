@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ansd/lastpass-go"
 )
 
 func testSession(t *testing.T) *StoredSession {
@@ -111,6 +114,27 @@ func TestLoadSessionCorrupt(t *testing.T) {
 	}
 	if errors.Is(err, ErrNotLoggedIn) {
 		t.Errorf("corrupt file must not be reported as ErrNotLoggedIn, got %v", err)
+	}
+}
+
+func TestLoadSessionIncomplete(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LPX_CONFIG_DIR", dir)
+	// Valid JSON, but missing token/encryption key/base URL.
+	incomplete := []byte(`{"username":"user@example.com"}`)
+	if err := os.WriteFile(filepath.Join(dir, "session.json"), incomplete, 0o600); err != nil {
+		t.Fatalf("write incomplete file: %v", err)
+	}
+
+	_, err := LoadSession()
+	if err == nil {
+		t.Fatal("LoadSession on incomplete file: got nil error")
+	}
+	if errors.Is(err, ErrNotLoggedIn) {
+		t.Errorf("incomplete file must not be reported as ErrNotLoggedIn, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "incomplete or corrupt") || !strings.Contains(err.Error(), "lpx vault login") {
+		t.Errorf("error should call the file incomplete/corrupt and tell the user to re-login, got %q", err)
 	}
 }
 
@@ -279,6 +303,42 @@ func TestLoginFlow(t *testing.T) {
 	}
 	if state.logoutCalls != 1 {
 		t.Errorf("logout.php calls: got %d, want 1", state.logoutCalls)
+	}
+}
+
+func TestTranslateVaultError(t *testing.T) {
+	if got := TranslateVaultError(nil); got != nil {
+		t.Errorf("TranslateVaultError(nil): got %v, want nil", got)
+	}
+
+	plain := errors.New("connection refused")
+	if got := TranslateVaultError(plain); got != plain {
+		t.Errorf("TranslateVaultError(plain error): got %v, want the error unchanged", got)
+	}
+
+	// Obtain a real *lastpass.AuthenticationError from a failing login: the
+	// type has no exported constructor.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login.php", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<response><error message="session expired" cause="unknown"/></response>`)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	t.Setenv("LPX_CONFIG_DIR", t.TempDir())
+	t.Setenv("LPX_BASE_URL", server.URL)
+	_, _, err := Login(context.Background(), "user@example.com", "pw", "", false)
+	var authErr *lastpass.AuthenticationError
+	if !errors.As(err, &authErr) {
+		t.Fatalf("Login against failing server: got %T (%v), want *lastpass.AuthenticationError", err, err)
+	}
+
+	translated := TranslateVaultError(err)
+	if !strings.Contains(translated.Error(), "vault session expired or invalid — run `lpx vault login` to re-authenticate") {
+		t.Errorf("translated message: got %q", translated)
+	}
+	var unwrapped *lastpass.AuthenticationError
+	if !errors.As(translated, &unwrapped) {
+		t.Errorf("translated error must wrap the original AuthenticationError, errors.As failed on %q", translated)
 	}
 }
 

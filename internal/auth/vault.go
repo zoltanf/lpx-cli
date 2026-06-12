@@ -32,6 +32,13 @@ const envBaseURL = "LPX_BASE_URL"
 // client's cookie jar: the library authenticates follow-up requests via the
 // PHPSESSID cookie, so the Session struct alone is not enough to restore a
 // working client.
+//
+// Cookies are captured once, at login time. This is deliberate: LastPass
+// keeps PHPSESSID stable for the lifetime of a session, and upstream
+// lastpass-cli behaves the same way — it persists the session only at login
+// and never refreshes it afterwards. If the session dies server-side, the
+// user re-runs `lpx vault login` (see TranslateVaultError, which turns the
+// resulting authentication error into that exact instruction).
 type StoredSession struct {
 	Username         string    `json:"username"`
 	Token            string    `json:"token"`
@@ -83,6 +90,9 @@ func SaveSession(s *StoredSession) error {
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName) //nolint:errcheck // best-effort cleanup; no-op after successful rename
 
+	// os.CreateTemp already creates the file with 0600, but that is an
+	// implementation detail of the stdlib; chmod explicitly as deliberate
+	// belt-and-suspenders for a file holding key material.
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close() //nolint:errcheck,gosec // already failing
 		return fmt.Errorf("chmod temp session file: %w", err)
@@ -118,6 +128,9 @@ func LoadSession() (*StoredSession, error) {
 	var s StoredSession
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("parse session file %s (run `lpx vault login` to recreate it): %w", path, err)
+	}
+	if s.Token == "" || s.BaseURL == "" || len(s.EncryptionKey) == 0 || s.Username == "" {
+		return nil, fmt.Errorf("session file %s is incomplete or corrupt — run `lpx vault login` to recreate it", path)
 	}
 	return &s, nil
 }
@@ -251,6 +264,26 @@ func Login(ctx context.Context, username, password, otp string, trust bool) (*St
 		return nil, nil, fmt.Errorf("persist session: %w", err)
 	}
 	return stored, client, nil
+}
+
+// TranslateVaultError maps low-level lastpass-go errors to actionable lpx
+// errors. In particular, an *lastpass.AuthenticationError surfacing on a
+// vault operation after a client was rebuilt from session.json means the
+// persisted session has expired or was revoked; tell the user to log in
+// again. The original error is wrapped with %w, so errors.As for
+// *lastpass.AuthenticationError keeps working on the result.
+//
+// Vault commands that talk to the LastPass API (ls/show/add/...) must wrap
+// every vault operation error with this function.
+func TranslateVaultError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var authErr *lastpass.AuthenticationError
+	if errors.As(err, &authErr) {
+		return fmt.Errorf("vault session expired or invalid — run `lpx vault login` to re-authenticate: %w", err)
+	}
+	return err
 }
 
 // VaultClient loads the persisted session and rebuilds a lastpass.Client from

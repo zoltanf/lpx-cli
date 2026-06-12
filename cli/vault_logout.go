@@ -25,7 +25,8 @@ func init() {
 
 // runVaultLogout implements `lpx vault logout`. A failed server-side logout
 // only warns: the local session is cleared either way so the user is never
-// stuck logged in.
+// stuck logged in. Success of the local clear is only claimed after
+// ClearSession actually succeeded.
 func runVaultLogout(cmd *cobra.Command) error {
 	s, err := auth.LoadSession()
 	if errors.Is(err, auth.ErrNotLoggedIn) {
@@ -37,9 +38,9 @@ func runVaultLogout(cmd *cobra.Command) error {
 	}
 
 	if client, cerr := s.Client(cmd.Context()); cerr != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: server logout failed: %v; local session cleared\n", cerr)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not rebuild client: %v\n", cerr)
 	} else if lerr := client.Logout(cmd.Context()); lerr != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: server logout failed: %v; local session cleared\n", lerr)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not reach server for logout: %v\n", lerr)
 	}
 
 	if err := auth.ClearSession(); err != nil {

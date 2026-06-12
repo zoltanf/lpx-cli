@@ -70,17 +70,20 @@ func runVaultLogin(cmd *cobra.Command, args []string) error {
 	}
 
 	stored, _, err := auth.Login(ctx, username, password, vaultLoginFlags.OTP, vaultLoginFlags.Trust)
+	if err != nil && isOTPRequired(err) {
+		if vaultLoginFlags.OTP != "" || !stdinIsTerminal(cmd) {
+			// No retry possible: the OTP flag was already consumed, or there
+			// is no terminal to prompt on. Give the scripted caller a way out.
+			return fmt.Errorf("an OTP is required — retry with --otp <code>: %w", err)
+		}
+		otp, perr := readLine(cmd, in, "One-time password: ")
+		if perr != nil {
+			return fmt.Errorf("read one-time password: %w", perr)
+		}
+		stored, _, err = auth.Login(ctx, username, password, otp, vaultLoginFlags.Trust)
+	}
 	if err != nil {
-		if vaultLoginFlags.OTP == "" && isOTPRequired(err) && stdinIsTerminal(cmd) {
-			otp, perr := readLine(cmd, in, "One-time password: ")
-			if perr != nil {
-				return fmt.Errorf("read one-time password: %w", perr)
-			}
-			stored, _, err = auth.Login(ctx, username, password, otp, vaultLoginFlags.Trust)
-		}
-		if err != nil {
-			return err
-		}
+		return err
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Logged in as %s.\n", stored.Username)
@@ -103,11 +106,21 @@ func isOTPRequired(err error) bool {
 	return false
 }
 
+// isTerminal reports whether fd refers to an interactive terminal. It is a
+// package-level seam so tests can simulate a TTY (e.g. for the OTP retry
+// prompt) without owning a real one.
+var isTerminal = func(fd int) bool { return term.IsTerminal(fd) }
+
 // stdinIsTerminal reports whether the command's input stream is an
-// interactive terminal.
+// interactive terminal. When the input was replaced with a non-file reader
+// (tests, in-memory buffers), the process stdin fd is probed instead so the
+// isTerminal seam still decides.
 func stdinIsTerminal(cmd *cobra.Command) bool {
-	f, ok := cmd.InOrStdin().(*os.File)
-	return ok && term.IsTerminal(int(f.Fd()))
+	fd := int(os.Stdin.Fd())
+	if f, ok := cmd.InOrStdin().(*os.File); ok {
+		fd = int(f.Fd())
+	}
+	return isTerminal(fd)
 }
 
 // readLine prints prompt to stderr and reads one line from in, trimming the
@@ -125,8 +138,12 @@ func readLine(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, erro
 // readPassword prints prompt to stderr and reads a secret: without local echo
 // when stdin is a terminal, otherwise as a plain line (scripting/tests).
 func readPassword(cmd *cobra.Command, in *bufio.Reader, prompt string) (string, error) {
-	if f, ok := cmd.InOrStdin().(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+	if f, ok := cmd.InOrStdin().(*os.File); ok && isTerminal(int(f.Fd())) {
 		fmt.Fprint(cmd.ErrOrStderr(), prompt)
+		// Known limitation: term.ReadPassword reads from the fd directly,
+		// bypassing the bufio.Reader. A multi-line paste at the password
+		// prompt can therefore leave the password (or parts of it) in the
+		// bufio buffer, where a later readLine would pick it up.
 		b, err := term.ReadPassword(int(f.Fd()))
 		fmt.Fprintln(cmd.ErrOrStderr())
 		if err != nil {

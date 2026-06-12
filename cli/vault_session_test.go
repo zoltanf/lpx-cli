@@ -126,10 +126,11 @@ func TestVaultStatusJSON(t *testing.T) {
 	t.Setenv("LPX_CONFIG_DIR", t.TempDir())
 	created := time.Now().UTC().Add(-90 * time.Minute).Truncate(time.Second)
 	if err := auth.SaveSession(&auth.StoredSession{
-		Username:  "user@example.com",
-		Token:     "TOKEN123",
-		BaseURL:   "https://lastpass.com",
-		CreatedAt: created,
+		Username:      "user@example.com",
+		Token:         "TOKEN123",
+		EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
+		BaseURL:       "https://lastpass.com",
+		CreatedAt:     created,
 	}); err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
@@ -164,9 +165,11 @@ func TestVaultStatusJSON(t *testing.T) {
 func TestVaultStatusQuery(t *testing.T) {
 	t.Setenv("LPX_CONFIG_DIR", t.TempDir())
 	if err := auth.SaveSession(&auth.StoredSession{
-		Username:  "user@example.com",
-		BaseURL:   "https://lastpass.com",
-		CreatedAt: time.Now().UTC(),
+		Username:      "user@example.com",
+		Token:         "TOKEN123",
+		EncryptionKey: []byte("0123456789abcdef0123456789abcdef"),
+		BaseURL:       "https://lastpass.com",
+		CreatedAt:     time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
@@ -249,8 +252,12 @@ func TestVaultLogoutServerFailureStillClears(t *testing.T) {
 	if stdout != "Logged out.\n" {
 		t.Errorf("stdout: got %q", stdout)
 	}
-	if !strings.Contains(stderr, "warning: server logout failed") {
+	if !strings.Contains(stderr, "warning: could not reach server for logout") &&
+		!strings.Contains(stderr, "warning: could not rebuild client") {
 		t.Errorf("expected warning on stderr, got %q", stderr)
+	}
+	if strings.Contains(stderr, "local session cleared") {
+		t.Errorf("warning must not pre-claim the local clear, got %q", stderr)
 	}
 	if _, err := auth.LoadSession(); !errors.Is(err, auth.ErrNotLoggedIn) {
 		t.Errorf("local session must be cleared even when server logout fails, err: %v", err)
@@ -326,5 +333,94 @@ func TestVaultLoginWithOTPFlag(t *testing.T) {
 	}
 	if gotOTP != "123456" {
 		t.Errorf("otp form value: got %q, want 123456", gotOTP)
+	}
+}
+
+// stubTerminal overrides the isTerminal seam for the duration of the test so
+// the OTP retry logic can be exercised without a real TTY.
+func stubTerminal(t *testing.T, val bool) {
+	t.Helper()
+	orig := isTerminal
+	isTerminal = func(int) bool { return val }
+	t.Cleanup(func() { isTerminal = orig })
+}
+
+// newOTPGate returns a server whose /login.php rejects requests without an
+// otp form value (cause googleauthrequired) and succeeds once one is present,
+// recording every otp value it saw.
+func newOTPGate(t *testing.T) (loginCalls *int, otps *[]string) {
+	t.Helper()
+	var calls int
+	var seen []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login.php", func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("parse form: %v", err)
+		}
+		calls++
+		otp := r.PostFormValue("otp")
+		seen = append(seen, otp)
+		if otp == "" {
+			fmt.Fprint(w, `<response><error cause="googleauthrequired" message="Google Authenticator code required"/></response>`)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "PHPSESSID", Value: "sess-otp-retry", Path: "/"})
+		fmt.Fprint(w, `<ok token="RETRYTOKEN" privatekeyenc=""/>`)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	t.Setenv("LPX_CONFIG_DIR", t.TempDir())
+	t.Setenv("LPX_BASE_URL", server.URL)
+	return &calls, &seen
+}
+
+func TestVaultLoginOTPRetryInteractive(t *testing.T) {
+	loginCalls, otps := newOTPGate(t)
+	stubTerminal(t, true)
+
+	// Password and (after the first attempt fails) the OTP come from stdin.
+	stdout, stderr, err := executeCmd(t, "master-pw\n654321\n", "vault", "login", "user@example.com")
+	if err != nil {
+		t.Fatalf("vault login with OTP retry: %v", err)
+	}
+	if stdout != "Logged in as user@example.com.\n" {
+		t.Errorf("stdout: got %q", stdout)
+	}
+	if !strings.Contains(stderr, "One-time password: ") {
+		t.Errorf("OTP prompt should go to stderr, got %q", stderr)
+	}
+	if *loginCalls != 2 {
+		t.Errorf("login.php calls: got %d, want 2 (retry after googleauthrequired)", *loginCalls)
+	}
+	if got := *otps; len(got) != 2 || got[0] != "" || got[1] != "654321" {
+		t.Errorf("otp form values: got %q, want [\"\" \"654321\"]", got)
+	}
+
+	s, err := auth.LoadSession()
+	if err != nil {
+		t.Fatalf("LoadSession after OTP retry login: %v", err)
+	}
+	if s.Token != "RETRYTOKEN" {
+		t.Errorf("token: got %q, want RETRYTOKEN", s.Token)
+	}
+}
+
+func TestVaultLoginOTPRequiredNonInteractive(t *testing.T) {
+	loginCalls, _ := newOTPGate(t)
+	stubTerminal(t, false)
+
+	_, _, err := executeCmd(t, "master-pw\n", "vault", "login", "user@example.com")
+	if err == nil {
+		t.Fatal("vault login without TTY and OTP-required account: expected error")
+	}
+	if !strings.Contains(err.Error(), "an OTP is required — retry with --otp <code>") {
+		t.Errorf("error should hint at --otp, got %q", err)
+	}
+	var authErr *lastpass.AuthenticationError
+	if !errors.As(err, &authErr) {
+		t.Errorf("hint must wrap the original error, errors.As failed on %q", err)
+	}
+	if *loginCalls != 1 {
+		t.Errorf("login.php calls: got %d, want 1 (no retry without TTY)", *loginCalls)
 	}
 }
