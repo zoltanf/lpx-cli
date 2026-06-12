@@ -58,8 +58,13 @@ type Member struct {
 // getInfoResponse mirrors the share.php getinfo XML envelope (see the wire
 // format comment above).
 type getInfoResponse struct {
-	XMLName xml.Name        `xml:"xmlresponse"`
-	Users   []getInfoMember `xml:"users>item"`
+	XMLName xml.Name      `xml:"xmlresponse"`
+	Users   *getInfoUsers `xml:"users"`
+}
+
+// getInfoUsers holds the <users> element and its <item> children.
+type getInfoUsers struct {
+	Items []getInfoMember `xml:"item"`
 }
 
 type getInfoMember struct {
@@ -107,10 +112,17 @@ func FetchMembers(ctx context.Context, httpClient *http.Client, baseURL, shareID
 
 	var parsed getInfoResponse
 	if err := xml.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("parse share.php getinfo response: %w", err)
+		preview := body
+		if len(preview) > 100 {
+			preview = preview[:100]
+		}
+		return nil, fmt.Errorf("parse share.php getinfo response: %w — unexpected response — vault session may have expired (body prefix: %q)", err, preview)
 	}
-	members := make([]Member, 0, len(parsed.Users))
-	for _, u := range parsed.Users {
+	if parsed.Users == nil {
+		return nil, fmt.Errorf("share.php getinfo: response contained no users element")
+	}
+	members := make([]Member, 0, len(parsed.Users.Items))
+	for _, u := range parsed.Users.Items {
 		members = append(members, Member{
 			Username:      u.Username,
 			RealName:      u.RealName,

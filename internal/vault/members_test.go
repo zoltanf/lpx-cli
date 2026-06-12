@@ -7,6 +7,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -128,6 +129,69 @@ func TestFetchMembersBadXML(t *testing.T) {
 	_, err := FetchMembers(context.Background(), server.Client(), server.URL, "5001")
 	if err == nil {
 		t.Fatal("want error on non-XML body")
+	}
+}
+
+// TestFetchMembersBadXMLHint verifies that a 200 response with non-XML body
+// includes a hint about session expiry and shows the first bytes of the body.
+func TestFetchMembersBadXMLHint(t *testing.T) {
+	body := "Session expired — please log in again via the web vault."
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, body)
+	}))
+	defer server.Close()
+	_, err := FetchMembers(context.Background(), server.Client(), server.URL, "5001")
+	if err == nil {
+		t.Fatal("want error on non-XML body")
+	}
+	if !strings.Contains(err.Error(), "vault session may have expired") {
+		t.Errorf("error should hint about session expiry: %v", err)
+	}
+	// First ~100 bytes of the body should appear in the error.
+	if !strings.Contains(err.Error(), body[:20]) {
+		t.Errorf("error should include body preview: %v", err)
+	}
+}
+
+// TestFetchMembersNoUsersElement verifies that a valid <xmlresponse> that
+// contains no <users> element returns a descriptive error (distinct from a
+// genuinely empty users list, which would be <users> with zero <item> children).
+func TestFetchMembersNoUsersElement(t *testing.T) {
+	const noUsersXML = `<?xml version="1.0" encoding="UTF-8"?>
+<xmlresponse>
+  <error>not_found</error>
+</xmlresponse>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, noUsersXML)
+	}))
+	defer server.Close()
+	_, err := FetchMembers(context.Background(), server.Client(), server.URL, "5001")
+	if err == nil {
+		t.Fatal("want error when <users> element is absent")
+	}
+	if !strings.Contains(err.Error(), "no users element") {
+		t.Errorf("error should mention missing users element: %v", err)
+	}
+}
+
+// TestFetchMembersEmptyUsersList verifies that <users> with zero <item>
+// children returns an empty (non-nil) slice, not an error.
+func TestFetchMembersEmptyUsersList(t *testing.T) {
+	const emptyUsersXML = `<?xml version="1.0" encoding="UTF-8"?>
+<xmlresponse>
+  <users>
+  </users>
+</xmlresponse>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, emptyUsersXML)
+	}))
+	defer server.Close()
+	members, err := FetchMembers(context.Background(), server.Client(), server.URL, "5001")
+	if err != nil {
+		t.Fatalf("want no error for empty users list, got: %v", err)
+	}
+	if len(members) != 0 {
+		t.Errorf("want empty members slice, got %v", members)
 	}
 }
 

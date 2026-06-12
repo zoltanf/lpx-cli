@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 )
 
 // ShareInfo is one SHAR chunk of the vault blob: a shared folder the user has
@@ -163,11 +162,7 @@ func parseSharChunk(payload, encryptionKey []byte) (ShareInfo, error) {
 		return ShareInfo{}, err
 	}
 
-	readOnly, err := strconv.ParseBool(string(readOnlyItem))
-	if err != nil {
-		return ShareInfo{}, fmt.Errorf("share %s: parse readonly flag %q: %w", shareID, readOnlyItem, err)
-	}
-	info := ShareInfo{ID: string(shareID), ReadOnly: readOnly}
+	info := ShareInfo{ID: string(shareID), ReadOnly: string(readOnlyItem) == "1"}
 
 	if len(sharingKeyAESEncrypted) == 0 {
 		info.Pending = true
@@ -180,6 +175,9 @@ func parseSharChunk(payload, encryptionKey []byte) (ShareInfo, error) {
 	sharingKey, err := hex.DecodeString(keyHex)
 	if err != nil {
 		return ShareInfo{}, fmt.Errorf("share %s: decode sharing key: %w", info.ID, err)
+	}
+	if len(sharingKey) != 32 {
+		return ShareInfo{}, fmt.Errorf("share %s: sharing key is %d bytes, want 32", info.ID, len(sharingKey))
 	}
 	name, err := decryptItem(nameEncrypted, sharingKey)
 	if err != nil {
@@ -254,6 +252,11 @@ func decryptAES256CBC(iv, in, key []byte) (string, error) {
 	padding := int(out[len(out)-1])
 	if padding < 1 || padding > aes.BlockSize || padding > len(out) {
 		return "", errors.New("bad PKCS#7 padding (wrong key?)")
+	}
+	for i := len(out) - padding; i < len(out); i++ {
+		if out[i] != byte(padding) {
+			return "", errors.New("bad PKCS#7 padding (wrong key?)")
+		}
 	}
 	return string(out[:len(out)-padding]), nil
 }
