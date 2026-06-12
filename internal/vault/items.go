@@ -60,6 +60,12 @@ type Detail struct {
 	LastModified string `json:"last_modified,omitempty"`
 }
 
+// IsSecureNote reports whether the account is a Secure Note (typed or
+// free-text), i.e. carries the synthetic "http://sn" URL.
+func IsSecureNote(a *lastpass.Account) bool {
+	return a.URL == secureNoteURL
+}
+
 // FromAccount converts a lastpass account into an Item.
 func FromAccount(a *lastpass.Account) Item {
 	it := Item{

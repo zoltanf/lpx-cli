@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ansd/lastpass-go"
+	"github.com/spf13/pflag"
 
 	"github.com/zoltanf/lpx-cli/internal/auth"
 )
@@ -27,6 +28,10 @@ func executeCmd(t *testing.T, stdin string, args ...string) (stdout, stderr stri
 	vaultLoginFlags.OTP = ""
 	vaultLoginFlags.Trust = false
 	vaultAddFlags = vaultAddOptions{}
+	vaultEditFlags = vaultEditOptions{}
+	// vault edit distinguishes "flag not given" from "flag set to empty" via
+	// pflag's Changed marker, which Cobra never clears between Execute calls.
+	vaultEditCmd.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
 
 	var out, errBuf bytes.Buffer
 	rootCmd.SetIn(strings.NewReader(stdin))
