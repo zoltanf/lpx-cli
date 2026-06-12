@@ -26,6 +26,7 @@ func executeCmd(t *testing.T, stdin string, args ...string) (stdout, stderr stri
 	GlobalFlags = Globals{}
 	vaultLoginFlags.OTP = ""
 	vaultLoginFlags.Trust = false
+	vaultAddFlags = vaultAddOptions{}
 
 	var out, errBuf bytes.Buffer
 	rootCmd.SetIn(strings.NewReader(stdin))

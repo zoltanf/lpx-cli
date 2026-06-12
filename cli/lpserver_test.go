@@ -111,16 +111,20 @@ func acctChunk(t *testing.T, key []byte, a testAccount) []byte {
 // sharChunk encodes a SHAR chunk for a shared folder whose sharing key is
 // AES-encrypted with the user's encryption key (the common case). Item order
 // replicates parseShare: id, rsa-encrypted-key-hex (empty here), name
-// (encrypted with the sharing key), readOnly, skip, aes-encrypted sharing key
-// (hex of the key, encrypted with the user's encryption key).
-func sharChunk(t *testing.T, encryptionKey, shareKey []byte, id, name string) []byte {
+// (encrypted with the sharing key), readOnly ("1"/"0"), skip, aes-encrypted
+// sharing key (hex of the key, encrypted with the user's encryption key).
+func sharChunk(t *testing.T, encryptionKey, shareKey []byte, id, name string, readOnly bool) []byte {
 	t.Helper()
+	readOnlyItem := "0"
+	if readOnly {
+		readOnlyItem = "1"
+	}
 	var p bytes.Buffer
 	p.Write(blobItem([]byte(id)))
 	p.Write(blobItem(nil)) // RSA-encrypted sharing key: unused
 	p.Write(encryptedItem(t, shareKey, name))
-	p.Write(blobItem([]byte("0"))) // not read-only
-	p.Write(blobItem(nil))         // skipped item
+	p.Write(blobItem([]byte(readOnlyItem)))
+	p.Write(blobItem(nil)) // skipped item
 	p.Write(encryptedItem(t, encryptionKey, hex.EncodeToString(shareKey)))
 	return blobChunk("SHAR", p.Bytes())
 }
@@ -140,7 +144,7 @@ func testBlob(t *testing.T) []byte {
 		notes:     "NoteType:Server\nHostname:db.example.com\nUsername:admin\nPassword:s3cret\nNotes:via VPN only",
 		lastTouch: "0", lastModifiedGMT: "1718000001",
 	}))
-	b.Write(sharChunk(t, testEncryptionKey, testShareKey, "5001", "Shared-IT"))
+	b.Write(sharChunk(t, testEncryptionKey, testShareKey, "5001", "Shared-IT", false))
 	b.Write(acctChunk(t, testShareKey, testAccount{
 		id: "2001", name: "wifi", url: "https://wifi.example.com",
 		username: "it", password: "wpa2pass",
