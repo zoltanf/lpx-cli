@@ -221,7 +221,7 @@ func decryptItem(data, key []byte) (string, error) {
 	switch {
 	case len(data) == 0:
 		return "", nil
-	case data[0] == '!' && len(data)%aes.BlockSize == 1:
+	case data[0] == '!' && len(data) > 1+aes.BlockSize && (len(data)-1)%aes.BlockSize == 0:
 		return decryptAES256CBC(data[1:1+aes.BlockSize], data[1+aes.BlockSize:], key)
 	case data[0] == '!' && len(data) > 25 && data[25] == '|':
 		iv, err := base64.StdEncoding.DecodeString(string(data[1:25]))

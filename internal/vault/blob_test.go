@@ -189,6 +189,62 @@ func TestParseShareListWrongKey(t *testing.T) {
 	}
 }
 
+// TestDecryptItemMalformedRawCBC checks that decryptItem returns an error (and
+// does not panic) for degenerate raw-CBC inputs that would trip the original
+// `len(data)%aes.BlockSize == 1` guard:
+//
+//   - exactly "!" (1 byte): len == 1, 1%16 == 1 → formerly panicked on data[1:17]
+//   - "!" + 15 bytes: len == 16, 16%16 == 0 → falls through to unsupported-format error,
+//     but document the expectation explicitly
+//   - "!" + 16 bytes: len == 17, 17%16 == 1 → formerly matched the case arm and called
+//     decryptAES256CBC with an empty ciphertext
+func TestDecryptItemMalformedRawCBC(t *testing.T) {
+	key := testEncryptionKey // 32-byte key
+
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{"single bang", []byte("!")},
+		{"bang plus 15 bytes (no ciphertext)", append([]byte("!"), make([]byte, 15)...)},
+		{"bang plus 16 bytes IV only no ciphertext", append([]byte("!"), make([]byte, 16)...)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Must not panic; must return a non-nil error.
+			got, err := decryptItem(tc.data, key)
+			if err == nil {
+				t.Errorf("decryptItem(%q): want error, got %q", tc.data, got)
+			}
+		})
+	}
+}
+
+// TestDecryptItemMalformedRawCBCViaParseShareList verifies that a corrupt blob
+// whose AES-wrapped sharing-key item is the single byte "!" propagates an
+// error through ParseShareList rather than panicking.
+func TestDecryptItemMalformedRawCBCViaParseShareList(t *testing.T) {
+	// Build a SHAR chunk by hand: set the AES-encrypted sharing-key item to
+	// the single byte "!" so that decryptItem receives it.
+	var p bytes.Buffer
+	p.Write(blobItem([]byte("5099")))      // share id
+	p.Write(blobItem(nil))                 // RSA key (unused)
+	p.Write(blobItem([]byte("!somename"))) // name (encrypted — won't be reached)
+	p.Write(blobItem([]byte("0")))         // readonly
+	p.Write(blobItem(nil))                 // skipped item
+	p.Write(blobItem([]byte("!")))         // AES-wrapped sharing key = single "!" byte
+
+	var b bytes.Buffer
+	b.Write(blobChunk("SHAR", p.Bytes()))
+	b.Write(endm())
+
+	_, err := ParseShareList(b.Bytes(), testEncryptionKey)
+	if err == nil {
+		t.Fatal("ParseShareList with single-byte '!' sharing key: want error, got nil")
+	}
+}
+
 func TestBuildSharesSorts(t *testing.T) {
 	shares := BuildShares([]ShareInfo{
 		{ID: "3", Name: "Shared-it", Items: 1},
