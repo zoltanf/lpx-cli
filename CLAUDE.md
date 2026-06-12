@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`lpx` is a Go CLI replacing the abandoned `lastpass-cli` (`lpass`). Two distinct domains under one binary: **vault operations** (login, ls, show, add typed Secure Notes, edit, rm — user master-password auth) and **LastPass Enterprise admin** (users/groups — `cid`+`provhash` auth against `enterpriseapi.php`). These are two separate auth models against two separate endpoints; keep them as two subcommand trees.
+
+**The authoritative spec is [docs/project-plan.md](docs/project-plan.md).** Read it before implementing anything — it contains the wire-protocol cheat sheet (§5), the Secure Note `extra`-body format spec and all 19 note templates (§6), milestone acceptance criteria (§7), and resolved/open design decisions (§9). Do not re-derive protocol details; they are already captured there.
+
+## Current status: M0 (scaffold)
+
+Only `lpx version` and `--help` work. Every other command is a Cobra stub returning `not implemented yet — see project plan milestone Mx`; internal packages stub with a package-level `ErrNotImplemented`. Milestones M1–M7 (vault read → Secure Note write → edit/delete → shares → enterprise → distribution) are defined in the plan. When implementing a milestone, replace the stubs in place — the command tree and package layout are already final.
+
+The key future dependency `ansd/lastpass-go` is **not yet in go.mod**; it gets added in M1. Current deps are only cobra and go-jmespath.
+
+## Commands
+
+```bash
+go build -o lpx ./cmd/lpx        # build
+go test ./...                    # all tests
+go test -race ./...              # what CI runs
+go test ./internal/config/ -run TestDir   # single package / single test
+golangci-lint run                # lint (v2 config in .golangci.yaml)
+goreleaser build --snapshot --clean       # local cross-platform release build into ./dist/
+```
+
+CI (`.github/workflows/ci.yaml`) runs `go vet`, `go test -race`, golangci-lint, and a cross-compile matrix (darwin/linux/windows, amd64/arm64, CGO disabled). Go version is pinned to 1.26.3 in both go.mod and CI.
+
+Integration tests (M2+) are build-tag-gated (`//go:build integration`) and require `LPX_TEST_USERNAME`/`LPX_TEST_PASSWORD` against a dedicated test account — never a real admin account.
+
+## Architecture
+
+- `cmd/lpx/main.go` — entry point only; wires `cli.Execute()`.
+- `cli/` — the Cobra command tree, one file per command (`vault_add.go`, `enterprise_users.go`, …). Commands parse flags and delegate to `internal/`; no business logic here. Global persistent flags (`-o`, `-q`, `--dry-run`, `-y`, `-v`) live in the `cli.GlobalFlags` singleton (`cli/root.go`) — subcommands read those fields rather than re-reading flags.
+- `internal/vault/` — wraps `ansd/lastpass-go`; `notes/` is the pure-logic core: `templates.go` (19 Secure Note templates), `serialize.go`/`parse.go` (the `extra`-body format, with the round-trip property `Parse(Serialize(t,f,n)) == (t,f,n)`).
+- `internal/enterprise/` — standalone HTTP client for `enterpriseapi.php` (JSON POST, `status: OK|FAIL` envelope).
+- `internal/auth/` — session persistence (`session.json`) and enterprise credential loading (`enterprise.env`), both under the config dir.
+- `internal/output/` — `-o table|json|yaml|csv` rendering (table on TTY, JSON when piped) and `-q` JMESPath filtering.
+- `internal/config/` — config dir resolution: `~/.lpx-cli` (Unix), `%AppData%\lpx-cli` (Windows), overridable via `LPX_CONFIG_DIR` (used by tests). Secret-bearing files are mode 0600, dir 0700.
+
+Version metadata (`Version`, `Commit`, `BuildDate` in `cli/version.go`) is injected via ldflags by GoReleaser — keep the variable paths in `.goreleaser.yaml` in sync if they move.
+
+## Conventions
+
+- Module path is `github.com/zoltanf/lpx-cli`; the local checkout is named `lpx` — imports always use the module path.
+- CLI UX rules from plan §4.3: every mutation supports `--dry-run`; delete/disable prompt for confirmation unless `-y`.
+- Out of scope for v1 (plan §12): SSO/federated login, file attachments, macOS Keychain, drop-in `lpass` syntax compatibility.
+- Logging goes through `slog` to stderr; `-v` switches to debug level (set up in root's `PersistentPreRun`).
