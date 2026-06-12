@@ -22,9 +22,21 @@ const editNoteExtra = "NoteType:Server\nLanguage:en-US\n" +
 	"Hostname:db.example.com\nUsername:admin\nPassword:s3cret\nRack:42\n" +
 	"Notes:via VPN only"
 
+// bogusNoteExtra is the extra body of fixture 3004: a typed note whose
+// NoteType matches no known template (e.g. created by a newer client).
+const bogusNoteExtra = "NoteType:Bogus\nLanguage:en-US\nMystery:zzz\nNotes:keep me"
+
+// germanNoteExtra is the extra body of fixture 3005: a Server note whose
+// Language line is not the en-US default. It is in canonical field order so
+// single-field edits can be asserted byte-identically.
+const germanNoteExtra = "NoteType:Server\nLanguage:de-DE\n" +
+	"Hostname:db.example.de\nUsername:admin\n" +
+	"Notes:nur VPN"
+
 // editTestBlob assembles the fixture vault for the edit/rm tests: a typed
 // Secure Note with a custom field and Notes body, an untyped free-text note,
-// a personal password item, and a password item inside "Shared-IT".
+// a personal password item, a password item inside "Shared-IT", a note with
+// an unknown NoteType, and a note with a non-default Language.
 func editTestBlob(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer
@@ -42,6 +54,18 @@ func editTestBlob(t *testing.T) []byte {
 		id: "3003", name: "GitHub", group: "Dev", url: "https://github.com/login",
 		username: "octocat", password: "hunter2", notes: "work account",
 		lastTouch: "0", lastModifiedGMT: "1718000002",
+	}))
+	// 3004/3005 must precede the SHAR chunk: accounts after it belong to the
+	// shared folder and are decrypted with the share key.
+	b.Write(acctChunk(t, testEncryptionKey, testAccount{
+		id: "3004", name: "bogus-note", group: "Ops", url: "http://sn",
+		notes:     bogusNoteExtra,
+		lastTouch: "0", lastModifiedGMT: "1718000004",
+	}))
+	b.Write(acctChunk(t, testEncryptionKey, testAccount{
+		id: "3005", name: "german-note", group: "Ops", url: "http://sn",
+		notes:     germanNoteExtra,
+		lastTouch: "0", lastModifiedGMT: "1718000005",
 	}))
 	b.Write(sharChunk(t, testEncryptionKey, testShareKey, "5001", "Shared-IT", false))
 	b.Write(acctChunk(t, testShareKey, testAccount{
@@ -176,6 +200,64 @@ func TestVaultEditUntypedNoteBody(t *testing.T) {
 	}
 }
 
+// TestVaultEditUnknownNoteTypeFieldError pins: --field on a note whose
+// NoteType matches no template errors out (pointing at the web vault) before
+// any write is attempted — lpx must not guess at a serialization it cannot
+// round-trip.
+func TestVaultEditUnknownNoteTypeFieldError(t *testing.T) {
+	_, mux := newVaultServer(t, editTestBlob(t))
+	rec := registerShowWebsite(t, mux, "3004", "accountupdated")
+
+	_, _, err := executeCmd(t, "", "vault", "edit", "3004", "--field=X=y")
+	if err == nil || !strings.Contains(err.Error(), "not a known template") ||
+		!strings.Contains(err.Error(), "web vault") {
+		t.Errorf("--field on unknown NoteType: got %v, want not-a-known-template error pointing at the web vault", err)
+	}
+	if rec.calls() != 0 {
+		t.Errorf("show_website.php calls after the error: got %d, want 0", rec.calls())
+	}
+}
+
+// TestVaultEditUnknownNoteTypeRenamePreservesExtra pins: a rename-only edit
+// never touches the extra body, so even an unknown NoteType survives
+// byte-identically on the wire.
+func TestVaultEditUnknownNoteTypeRenamePreservesExtra(t *testing.T) {
+	_, mux := newVaultServer(t, editTestBlob(t))
+	rec := registerShowWebsite(t, mux, "3004", "accountupdated")
+
+	stdout, _, err := executeCmd(t, "", "vault", "edit", "3004", "--rename=Misc/bogus-note")
+	if err != nil {
+		t.Fatalf("vault edit --rename on unknown NoteType: %v", err)
+	}
+	if want := "Updated \"Misc/bogus-note\" (id 3004).\n"; stdout != want {
+		t.Errorf("stdout: got %q, want %q", stdout, want)
+	}
+	if got := decryptFormField(t, testEncryptionKey, rec.form(t).Get("extra")); got != bogusNoteExtra {
+		t.Errorf("extra body:\n got %q\nwant byte-identical original %q", got, bogusNoteExtra)
+	}
+}
+
+// TestVaultEditPreservesLanguage: editing one field of a note whose Language
+// is not en-US keeps the original Language line on the wire — everything but
+// the edited field is byte-identical.
+func TestVaultEditPreservesLanguage(t *testing.T) {
+	_, mux := newVaultServer(t, editTestBlob(t))
+	rec := registerShowWebsite(t, mux, "3005", "accountupdated")
+
+	_, _, err := executeCmd(t, "", "vault", "edit", "3005", "--field=Hostname=neuhost")
+	if err != nil {
+		t.Fatalf("vault edit: %v", err)
+	}
+	wantExtra := strings.Replace(germanNoteExtra, "Hostname:db.example.de", "Hostname:neuhost", 1)
+	got := decryptFormField(t, testEncryptionKey, rec.form(t).Get("extra"))
+	if !strings.Contains(got, "Language:de-DE") {
+		t.Errorf("extra body lost the original language: %q", got)
+	}
+	if got != wantExtra {
+		t.Errorf("extra body:\n got %q\nwant %q (only Hostname changed, Language preserved)", got, wantExtra)
+	}
+}
+
 func TestVaultEditPasswordItemUsername(t *testing.T) {
 	_, mux := newVaultServer(t, editTestBlob(t))
 	rec := registerShowWebsite(t, mux, "3003", "accountupdated")
@@ -298,6 +380,25 @@ func TestVaultEditRenameAcrossSharesError(t *testing.T) {
 	}
 }
 
+// TestVaultEditRenameEmptyValue: --rename= (explicit empty path) is a path
+// validation error, not "nothing to edit" — the flag was given, so it counts
+// as an edit attempt.
+func TestVaultEditRenameEmptyValue(t *testing.T) {
+	_, mux := newVaultServer(t, editTestBlob(t))
+	rec := registerShowWebsite(t, mux, "3001", "accountupdated")
+
+	_, _, err := executeCmd(t, "", "vault", "edit", "3001", "--rename=")
+	if err == nil || !strings.Contains(err.Error(), "invalid path") {
+		t.Errorf("--rename=: got %v, want invalid-path error", err)
+	}
+	if err != nil && strings.Contains(err.Error(), "nothing to edit") {
+		t.Errorf("--rename= must count as an edit attempt, got %v", err)
+	}
+	if rec.calls() != 0 {
+		t.Errorf("show_website.php calls after the error: got %d, want 0", rec.calls())
+	}
+}
+
 func TestVaultEditNoFlags(t *testing.T) {
 	_, mux := newVaultServer(t, editTestBlob(t))
 	rec := registerShowWebsite(t, mux, "3001", "accountupdated")
@@ -373,8 +474,39 @@ func TestVaultEditDryRunPasswordFlagAndRename(t *testing.T) {
 	if got.Changes["password"] != "(hidden)" {
 		t.Errorf("dry-run password change: got %q, want %q", got.Changes["password"], "(hidden)")
 	}
+	if want := "Dev/GitHub -> Dev/GitHub2"; got.Changes["rename"] != want {
+		t.Errorf("dry-run rename change: got %q, want %q", got.Changes["rename"], want)
+	}
 	if strings.Contains(stdout, "hunter3") {
 		t.Errorf("dry-run output leaks the password: %q", stdout)
+	}
+}
+
+// TestVaultEditDryRunDeletionSentinel: a field deletion (--field 'Name=')
+// shows up in the dry-run preview as "(deleted)", not as a confusing empty
+// string — even for secret-named fields.
+func TestVaultEditDryRunDeletionSentinel(t *testing.T) {
+	_, mux := newVaultServer(t, editTestBlob(t))
+	rec := registerShowWebsite(t, mux, "3001", "accountupdated")
+
+	stdout, _, err := executeCmd(t, "", "vault", "edit", "3001", "--dry-run", "-o", "json",
+		"--field=Rack=", "--field=Password=")
+	if err != nil {
+		t.Fatalf("vault edit --dry-run: %v", err)
+	}
+	if rec.calls() != 0 {
+		t.Fatalf("show_website.php calls during --dry-run: got %d, want 0", rec.calls())
+	}
+	var got struct {
+		Changes map[string]string `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("parse dry-run JSON %q: %v", stdout, err)
+	}
+	for _, field := range []string{"Rack", "Password"} {
+		if got.Changes[field] != "(deleted)" {
+			t.Errorf("dry-run %s deletion: got %q, want %q", field, got.Changes[field], "(deleted)")
+		}
 	}
 }
 

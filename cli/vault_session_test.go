@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ansd/lastpass-go"
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/zoltanf/lpx-cli/internal/auth"
@@ -29,9 +30,10 @@ func executeCmd(t *testing.T, stdin string, args ...string) (stdout, stderr stri
 	vaultLoginFlags.Trust = false
 	vaultAddFlags = vaultAddOptions{}
 	vaultEditFlags = vaultEditOptions{}
-	// vault edit distinguishes "flag not given" from "flag set to empty" via
-	// pflag's Changed marker, which Cobra never clears between Execute calls.
-	vaultEditCmd.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	// Commands distinguish "flag not given" from "flag set to empty" via
+	// pflag's Changed marker, which Cobra never clears between Execute calls —
+	// reset it on every command in the tree.
+	resetChangedFlags(rootCmd)
 
 	var out, errBuf bytes.Buffer
 	rootCmd.SetIn(strings.NewReader(stdin))
@@ -46,6 +48,17 @@ func executeCmd(t *testing.T, stdin string, args ...string) (stdout, stderr stri
 	})
 	err = rootCmd.Execute()
 	return out.String(), errBuf.String(), err
+}
+
+// resetChangedFlags recursively clears pflag's Changed marker on cmd's flag
+// sets and those of every subcommand.
+func resetChangedFlags(cmd *cobra.Command) {
+	clear := func(f *pflag.Flag) { f.Changed = false }
+	cmd.Flags().VisitAll(clear)
+	cmd.PersistentFlags().VisitAll(clear)
+	for _, sub := range cmd.Commands() {
+		resetChangedFlags(sub)
+	}
 }
 
 // newFakeServer mocks the LastPass endpoints needed by login/logout and wires

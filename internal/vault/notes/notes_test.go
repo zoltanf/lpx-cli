@@ -401,3 +401,66 @@ func TestRoundTripEmptyFieldsOmitted(t *testing.T) {
 		t.Errorf("notesBody = %q, want empty", gotNotes)
 	}
 }
+
+// --- ParseLanguage / SerializeWithLanguage ---
+
+func TestParseLanguage(t *testing.T) {
+	tests := []struct {
+		name, extra, want string
+	}{
+		{"language present", "NoteType:Server\nLanguage:de-DE\nHostname:h\nNotes:b", "de-DE"},
+		{"language absent", "NoteType:Server\nHostname:h\nNotes:b", "en-US"},
+		{"untyped body", "free text\nLanguage:fr-FR", "en-US"},
+		{"language line inside Notes body is not a field", "NoteType:Generic\nNotes:x\nLanguage:fr-FR", "en-US"},
+		{"empty body", "", "en-US"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := notes.ParseLanguage(tc.extra); got != tc.want {
+				t.Errorf("ParseLanguage(%q) = %q, want %q", tc.extra, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSerializeWithLanguageRoundTrip(t *testing.T) {
+	fields := map[string]string{"Hostname": "db.example.de", "Username": "admin"}
+	got, err := notes.SerializeWithLanguage("Server", fields, "nur VPN", "de-DE")
+	if err != nil {
+		t.Fatalf("SerializeWithLanguage: %v", err)
+	}
+	want := "NoteType:Server\nLanguage:de-DE\n" +
+		"Hostname:db.example.de\nUsername:admin\n" +
+		"Notes:nur VPN"
+	if got != want {
+		t.Errorf("SerializeWithLanguage =\n%q\nwant\n%q", got, want)
+	}
+	if lang := notes.ParseLanguage(got); lang != "de-DE" {
+		t.Errorf("ParseLanguage(SerializeWithLanguage(...)) = %q, want %q", lang, "de-DE")
+	}
+	gotType, gotFields, gotNotes := notes.Parse(got)
+	if gotType != "Server" || !reflect.DeepEqual(gotFields, fields) || gotNotes != "nur VPN" {
+		t.Errorf("Parse round-trip = (%q, %v, %q), want (Server, %v, nur VPN)",
+			gotType, gotFields, gotNotes, fields)
+	}
+}
+
+func TestSerializeWithLanguageEmptyDefaultsToEnUS(t *testing.T) {
+	got, err := notes.SerializeWithLanguage("Server", map[string]string{"Hostname": "h"}, "", "")
+	if err != nil {
+		t.Fatalf("SerializeWithLanguage: %v", err)
+	}
+	want := "NoteType:Server\nLanguage:en-US\nHostname:h"
+	if got != want {
+		t.Errorf("SerializeWithLanguage with empty language =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestSerializeWithLanguageValidates(t *testing.T) {
+	if _, err := notes.SerializeWithLanguage("Bogus Type", nil, "", "de-DE"); err == nil {
+		t.Error("SerializeWithLanguage with unknown note type: want error, got nil")
+	}
+	if _, err := notes.SerializeWithLanguage("Server", map[string]string{"Hostname": "a\nb"}, "", "de-DE"); err == nil {
+		t.Error("SerializeWithLanguage with newline in value: want error, got nil")
+	}
+}

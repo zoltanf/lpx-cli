@@ -41,6 +41,9 @@ For Secure Notes, repeatable --field 'Name=Value' sets or overwrites a field;
 --field 'Name=' (empty value) deletes it. All other fields, custom fields,
 and the Notes body are preserved unchanged. --notes replaces the free-text
 body. Untyped (free-text) notes have no fields — only --notes applies.
+Editing a typed note re-serializes it canonically: custom fields are written
+in sorted order and unparseable junk lines are dropped, while templated
+fields, custom fields, the Notes body, and the Language line are preserved.
 
 For password items, use --username/--password/--url (--password-prompt reads
 the password interactively); --notes replaces the notes.
@@ -86,7 +89,7 @@ func runVaultEdit(cmd *cobra.Command, idOrName string) error {
 	changed := cmd.Flags().Changed
 
 	anyEdit := len(flags.Fields) > 0 || changed("notes") || changed("username") ||
-		changed("password") || changed("url") || flags.PasswordPrompt || flags.Rename != ""
+		changed("password") || changed("url") || flags.PasswordPrompt || changed("rename")
 	if !anyEdit {
 		return errors.New("nothing to edit — pass --field/--notes, --username/--password/--url, or --rename")
 	}
@@ -123,6 +126,9 @@ func runVaultEdit(cmd *cobra.Command, idOrName string) error {
 
 	if isNote && (len(fieldUpdates) > 0 || changed("notes")) {
 		noteType, fields, body := notes.Parse(account.Notes)
+		// The original language must survive the re-serialization — Parse
+		// drops the Language line and Serialize would reset it to en-US.
+		lang := notes.ParseLanguage(account.Notes)
 		if changed("notes") {
 			body = flags.Notes
 			changes["notes"] = flags.Notes
@@ -133,6 +139,11 @@ func runVaultEdit(cmd *cobra.Command, idOrName string) error {
 			}
 			fields = mergeFields(fields, fieldUpdates)
 			for name, value := range maskSecretFields(fieldUpdates) {
+				if fieldUpdates[name] == "" {
+					// A deletion previews as an explicit sentinel, not as a
+					// confusing empty string (or "(hidden)" for secret names).
+					value = deletedValue
+				}
 				changes[name] = value
 			}
 		}
@@ -143,7 +154,7 @@ func runVaultEdit(cmd *cobra.Command, idOrName string) error {
 			if !ok {
 				return fmt.Errorf("note type %q is not a known template — edit this note in the LastPass web vault", noteType)
 			}
-			account.Notes, err = notes.Serialize(noteType, fields, body)
+			account.Notes, err = notes.SerializeWithLanguage(noteType, fields, body, lang)
 			if err != nil {
 				return err
 			}
@@ -181,7 +192,8 @@ func runVaultEdit(cmd *cobra.Command, idOrName string) error {
 		}
 	}
 
-	if flags.Rename != "" {
+	if changed("rename") {
+		oldPath := vault.FromAccount(account).FullPath
 		share, group, name, err := vault.SplitPath(flags.Rename)
 		if err != nil {
 			return err
@@ -192,6 +204,7 @@ func runVaultEdit(cmd *cobra.Command, idOrName string) error {
 				account.Name, displayShare(account.Share), displayShare(share))
 		}
 		account.Group, account.Name = group, name
+		changes["rename"] = oldPath + " -> " + vault.FromAccount(account).FullPath
 	}
 
 	// Typo notes only after every edit was applied successfully — an error

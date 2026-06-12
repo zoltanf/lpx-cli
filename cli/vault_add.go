@@ -90,6 +90,10 @@ type addPreview struct {
 // hiddenValue replaces secret values in --dry-run output.
 const hiddenValue = "(hidden)"
 
+// deletedValue marks a field deletion (--field 'Name=') in the --dry-run
+// preview of `vault edit`.
+const deletedValue = "(deleted)"
+
 // secretFieldNames lists the template field names (case-sensitive, exactly as
 // they appear in the templates) whose values are masked with hiddenValue in
 // the --dry-run preview.

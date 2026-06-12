@@ -23,6 +23,11 @@ import "strings"
 // Round-trip property: Parse(Serialize(t, f, n)) == (t, f, n) for fields
 // without empty values and without newlines in single-line values
 // (project plan §6.4).
+//
+// Parse is lossy for non-canonical bodies: field order and skipped junk
+// lines are not represented in the result, so Serialize(Parse(extra)) yields
+// the canonical form, not necessarily the original bytes. The Language line
+// is recoverable separately via ParseLanguage.
 func Parse(extra string) (noteType string, fields map[string]string, notesBody string) {
 	rest, ok := strings.CutPrefix(extra, "NoteType:")
 	if !ok {
@@ -49,4 +54,27 @@ func Parse(extra string) (noteType string, fields map[string]string, notesBody s
 		}
 	}
 	return noteType, fields, notesBody
+}
+
+// ParseLanguage returns the value of the Language line in a typed note's
+// decrypted "extra" body, or "en-US" when the body is untyped or carries no
+// Language line. Like Parse, it only inspects the field section: a
+// "Language:" line inside the Notes body does not count.
+func ParseLanguage(extra string) string {
+	rest, ok := strings.CutPrefix(extra, "NoteType:")
+	if !ok {
+		return defaultLanguage
+	}
+	_, rest, ok = strings.Cut(rest, "\n")
+	for ok {
+		if strings.HasPrefix(rest, "Notes:") {
+			break
+		}
+		var line string
+		line, rest, ok = strings.Cut(rest, "\n")
+		if language, found := strings.CutPrefix(line, "Language:"); found {
+			return language
+		}
+	}
+	return defaultLanguage
 }

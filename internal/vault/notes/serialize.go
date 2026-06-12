@@ -15,6 +15,11 @@ const privateKeyField = "Private Key"
 // multi-line Private Key field.
 const sshKeyNoteType = "SSH Key"
 
+// defaultLanguage is the Language line value LastPass clients write by
+// default; ParseLanguage falls back to it and SerializeWithLanguage
+// substitutes it for an empty language.
+const defaultLanguage = "en-US"
+
 // Serialize renders a Secure Note's structured fields into the "extra" body
 // string that LastPass expects, ready for AES-CBC encryption:
 //
@@ -38,7 +43,24 @@ const sshKeyNoteType = "SSH Key"
 // field name contains ':' or a newline or collides with the reserved
 // NoteType/Language/Notes lines, or if any other single-line field value
 // contains a newline.
+//
+// Serialize is canonicalizing: re-serializing a parsed note may reorder
+// custom fields (sorted) and drops anything Parse skipped (e.g. junk lines
+// without a colon). Templated fields, custom fields, and the Notes body are
+// preserved; the Language line is fixed to en-US — use SerializeWithLanguage
+// to carry a parsed note's original language through an edit.
 func Serialize(noteType string, fields map[string]string, notesBody string) (string, error) {
+	return SerializeWithLanguage(noteType, fields, notesBody, defaultLanguage)
+}
+
+// SerializeWithLanguage is Serialize with an explicit Language line value;
+// an empty language falls back to en-US. Same validation and canonical
+// ordering rules as Serialize. It is the inverse of Parse+ParseLanguage for
+// well-formed bodies.
+func SerializeWithLanguage(noteType string, fields map[string]string, notesBody, language string) (string, error) {
+	if language == "" {
+		language = defaultLanguage
+	}
 	tmpl, ok := TemplateByName(noteType)
 	if !ok {
 		return "", fmt.Errorf("unknown note type %q", noteType)
@@ -58,7 +80,7 @@ func Serialize(noteType string, fields map[string]string, notesBody string) (str
 		}
 	}
 
-	lines := []string{"NoteType:" + noteType, "Language:en-US"}
+	lines := []string{"NoteType:" + noteType, "Language:" + language}
 
 	appendField := func(name string) {
 		value := fields[name]
