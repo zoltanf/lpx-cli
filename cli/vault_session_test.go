@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/zoltanf/lpx-cli/internal/auth"
+	"github.com/zoltanf/lpx-cli/internal/enterprise"
 )
 
 // executeCmd runs the root command with the given stdin and args, capturing
@@ -30,6 +31,7 @@ func executeCmd(t *testing.T, stdin string, args ...string) (stdout, stderr stri
 	vaultLoginFlags.Trust = false
 	vaultAddFlags = vaultAddOptions{}
 	vaultEditFlags = vaultEditOptions{}
+	enterpriseFlags = enterpriseOptions{Throttle: enterprise.DefaultThrottle}
 	// Commands distinguish "flag not given" from "flag set to empty" via
 	// pflag's Changed marker, which Cobra never clears between Execute calls —
 	// reset it on every command in the tree.

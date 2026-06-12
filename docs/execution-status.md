@@ -13,9 +13,9 @@ spec-compliance review and a code-quality review; commit per task.
 | T3 | Vault session persistence + `login`/`status`/`logout` | M1 | done (`e7f00b3`) |
 | T4 | `vault ls` + `vault show` | M1 | done (`069a7a4`) |
 | T5 | Secure Note / item creation: `vault add` | M2 | done (`59a556d`) |
-| T6 | `vault edit` + `vault rm` (`--dry-run`, confirm) | M3 | in-progress |
-| T7 | `vault shares ls` + `shares members` | M4 | pending |
-| T8 | Enterprise API client + credentials + `enterprise ping` | M5 | pending |
+| T6 | `vault edit` + `vault rm` (`--dry-run`, confirm) | M3 | done (`e83a7e3`) |
+| T7 | `vault shares ls` + `shares members` | M4 | done (`d3c228b`) |
+| T8 | Enterprise API client + credentials + `enterprise ping` | M5 | in-progress |
 | T9 | Enterprise `users` + `groups` commands | M6 | pending |
 | T10 | Distribution: installer, SMOKE.md, README, docs | M7 | pending |
 | T11 | Final whole-branch code review + fixes | — | pending |

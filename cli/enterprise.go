@@ -1,6 +1,23 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/zoltanf/lpx-cli/internal/enterprise"
+)
+
+// enterpriseOptions holds the persistent flags shared by every enterprise
+// subcommand.
+type enterpriseOptions struct {
+	// Throttle is the minimum delay between consecutive API requests
+	// (plan §9 decision 3).
+	Throttle time.Duration
+}
+
+// enterpriseFlags is populated by Cobra at parse time.
+var enterpriseFlags = enterpriseOptions{Throttle: enterprise.DefaultThrottle}
 
 var enterpriseCmd = &cobra.Command{
 	Use:   "enterprise",
@@ -9,5 +26,7 @@ var enterpriseCmd = &cobra.Command{
 }
 
 func init() {
+	enterpriseCmd.PersistentFlags().DurationVar(&enterpriseFlags.Throttle, "throttle",
+		enterprise.DefaultThrottle, "minimum delay between consecutive enterprise API requests")
 	rootCmd.AddCommand(enterpriseCmd)
 }
