@@ -32,6 +32,10 @@ func executeCmd(t *testing.T, stdin string, args ...string) (stdout, stderr stri
 	vaultAddFlags = vaultAddOptions{}
 	vaultEditFlags = vaultEditOptions{}
 	enterpriseFlags = enterpriseOptions{Throttle: enterprise.DefaultThrottle}
+	enterpriseUsersLsFilter = ""
+	enterpriseUsersDelMode = ""
+	enterpriseGroupsAddTo = ""
+	enterpriseGroupsRemoveFrom = ""
 	// Commands distinguish "flag not given" from "flag set to empty" via
 	// pflag's Changed marker, which Cobra never clears between Execute calls —
 	// reset it on every command in the tree.

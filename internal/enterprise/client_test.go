@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -325,5 +326,27 @@ func TestNewDefaults(t *testing.T) {
 	c = New(testCID, testProvHash, WithBaseURL("https://example.com/"))
 	if c.baseURL != "https://example.com" {
 		t.Errorf("baseURL = %q, want trailing slash stripped", c.baseURL)
+	}
+}
+
+// TestSnippetRedactsProvhash pins the carry-over fix from the T8 review: a
+// proxy or broken server that echoes the request body back must not leak the
+// provisioning hash through error messages.
+func TestSnippetRedactsProvhash(t *testing.T) {
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write(body) // echo the request, provhash included
+	})
+
+	_, err := c.Post(context.Background(), "getuserdata", struct{}{})
+	if err == nil {
+		t.Fatal("Post: want error on HTTP 500")
+	}
+	if strings.Contains(err.Error(), testProvHash) {
+		t.Errorf("error leaks provhash: %v", err)
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Errorf("error %q lacks redaction marker", err)
 	}
 }

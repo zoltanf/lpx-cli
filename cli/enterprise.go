@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zoltanf/lpx-cli/internal/auth"
 	"github.com/zoltanf/lpx-cli/internal/enterprise"
 )
 
@@ -29,4 +30,17 @@ func init() {
 	enterpriseCmd.PersistentFlags().DurationVar(&enterpriseFlags.Throttle, "throttle",
 		enterprise.DefaultThrottle, "minimum delay between consecutive enterprise API requests")
 	rootCmd.AddCommand(enterpriseCmd)
+}
+
+// enterpriseClient loads the cid+provhash credentials and builds the API
+// client honoring LPX_BASE_URL and --throttle; shared by every enterprise
+// leaf command.
+func enterpriseClient() (*enterprise.Client, error) {
+	creds, err := auth.LoadEnterpriseCreds()
+	if err != nil {
+		return nil, err
+	}
+	return enterprise.New(creds.CID, creds.ProvHash,
+		enterprise.WithBaseURL(auth.BaseURL()),
+		enterprise.WithThrottle(enterpriseFlags.Throttle)), nil
 }

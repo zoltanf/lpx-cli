@@ -3,8 +3,6 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/zoltanf/lpx-cli/internal/auth"
-	"github.com/zoltanf/lpx-cli/internal/enterprise"
 	"github.com/zoltanf/lpx-cli/internal/output"
 )
 
@@ -30,7 +28,7 @@ func init() {
 
 // runEnterprisePing implements `lpx enterprise ping`.
 func runEnterprisePing(cmd *cobra.Command) error {
-	creds, err := auth.LoadEnterpriseCreds()
+	client, err := enterpriseClient()
 	if err != nil {
 		return err
 	}
@@ -39,9 +37,6 @@ func runEnterprisePing(cmd *cobra.Command) error {
 		return err
 	}
 
-	client := enterprise.New(creds.CID, creds.ProvHash,
-		enterprise.WithBaseURL(auth.BaseURL()),
-		enterprise.WithThrottle(enterpriseFlags.Throttle))
 	n, err := client.Ping(cmd.Context())
 	if err != nil {
 		return err

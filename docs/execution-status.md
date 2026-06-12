@@ -15,7 +15,7 @@ spec-compliance review and a code-quality review; commit per task.
 | T5 | Secure Note / item creation: `vault add` | M2 | done (`59a556d`) |
 | T6 | `vault edit` + `vault rm` (`--dry-run`, confirm) | M3 | done (`e83a7e3`) |
 | T7 | `vault shares ls` + `shares members` | M4 | done (`d3c228b`) |
-| T8 | Enterprise API client + credentials + `enterprise ping` | M5 | in-progress |
+| T8 | Enterprise API client + credentials + `enterprise ping` | M5 | done (`8808d64`) |
 | T9 | Enterprise `users` + `groups` commands | M6 | pending |
 | T10 | Distribution: installer, SMOKE.md, README, docs | M7 | pending |
 | T11 | Final whole-branch code review + fixes | — | pending |

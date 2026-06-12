@@ -38,10 +38,6 @@ const (
 	defaultBackoffBase = time.Second
 )
 
-// ErrNotImplemented is returned by stubs that land in a later milestone (M6
-// user/group operations).
-var ErrNotImplemented = errors.New("not implemented yet — see project plan milestone M6")
-
 // APIError is a {"status":"FAIL"} response from the enterprise API.
 type APIError struct {
 	// Errors holds the messages from the response's "errors" array (or its
@@ -207,12 +203,12 @@ func (c *Client) doOnce(ctx context.Context, cmd string, body []byte) (json.RawM
 		return nil, retryAfter, errRateLimited
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("%s: HTTP %d: %s", cmd, resp.StatusCode, snippet(respBody))
+		return nil, 0, fmt.Errorf("%s: HTTP %d: %s", cmd, resp.StatusCode, c.snippet(respBody))
 	}
 
 	var env envelope
 	if err := json.Unmarshal(respBody, &env); err != nil {
-		return nil, 0, fmt.Errorf("%s: response is not a JSON object: %s", cmd, snippet(respBody))
+		return nil, 0, fmt.Errorf("%s: response is not a JSON object: %s", cmd, c.snippet(respBody))
 	}
 	// Some commands (e.g. getuserdata in some deployments) omit "status" on
 	// success and just return the payload — only "FAIL" is an error.
@@ -275,9 +271,15 @@ func apiMessages(env envelope) []string {
 }
 
 // snippet returns the first ~100 bytes of b for error messages, with
-// newlines collapsed.
-func snippet(b []byte) string {
-	s := strings.Join(strings.Fields(string(b)), " ")
+// newlines collapsed and any occurrence of the provisioning hash redacted —
+// proxies and broken servers sometimes echo the request body back, and that
+// echo must not leak the credential into logs.
+func (c *Client) snippet(b []byte) string {
+	s := string(b)
+	if c.provhash != "" {
+		s = strings.ReplaceAll(s, c.provhash, "***")
+	}
+	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > 100 {
 		s = s[:100] + "…"
 	}
@@ -299,7 +301,7 @@ func (c *Client) Ping(ctx context.Context) (int, error) {
 		Total *int                       `json:"total"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return 0, fmt.Errorf("getuserdata: unexpected response shape (%v): %s", err, snippet(raw))
+		return 0, fmt.Errorf("getuserdata: unexpected response shape (%v): %s", err, c.snippet(raw))
 	}
 	switch {
 	case resp.Users != nil:
@@ -307,6 +309,6 @@ func (c *Client) Ping(ctx context.Context) (int, error) {
 	case resp.Total != nil:
 		return *resp.Total, nil
 	default:
-		return 0, fmt.Errorf("getuserdata: response has neither a Users map nor a total count: %s", snippet(raw))
+		return 0, fmt.Errorf("getuserdata: response has neither a Users map nor a total count: %s", c.snippet(raw))
 	}
 }
