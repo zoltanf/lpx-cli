@@ -159,10 +159,12 @@ func newJarClient() (*http.Client, *cookiejar.Jar, error) {
 	return &http.Client{Jar: jar}, jar, nil
 }
 
-// Client rebuilds a lastpass.Client from the stored session without a server
-// round-trip: it restores the persisted cookies into a fresh cookie jar and
-// hands the reconstructed lastpass.Session to NewClientFromSession.
-func (s *StoredSession) Client(ctx context.Context) (*lastpass.Client, error) {
+// HTTPClient returns a fresh http.Client whose cookie jar is seeded with the
+// persisted session cookies (PHPSESSID et al.) for the session's base URL.
+// It exists for the endpoints lpx implements itself because lastpass-go has
+// no API for them (share.php getinfo) and keeps its own http transport
+// private; Client() reuses it for the lastpass-go path.
+func (s *StoredSession) HTTPClient() (*http.Client, error) {
 	httpClient, jar, err := newJarClient()
 	if err != nil {
 		return nil, err
@@ -176,6 +178,17 @@ func (s *StoredSession) Client(ctx context.Context) (*lastpass.Client, error) {
 		cookies = append(cookies, &http.Cookie{Name: c.Name, Value: c.Value})
 	}
 	jar.SetCookies(base, cookies)
+	return httpClient, nil
+}
+
+// Client rebuilds a lastpass.Client from the stored session without a server
+// round-trip: it restores the persisted cookies into a fresh cookie jar and
+// hands the reconstructed lastpass.Session to NewClientFromSession.
+func (s *StoredSession) Client(ctx context.Context) (*lastpass.Client, error) {
+	httpClient, err := s.HTTPClient()
+	if err != nil {
+		return nil, err
+	}
 
 	session := &lastpass.Session{
 		PasswdIterations: s.PasswdIterations,
