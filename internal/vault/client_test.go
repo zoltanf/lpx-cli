@@ -17,6 +17,8 @@ func TestSplitPath(t *testing.T) {
 		{path: "A/B/C", share: "", group: "A/B", name: "C"},
 		{path: "Name", share: "", group: "", name: "Name"},
 		{path: "Shared-IT", wantErr: "names only a shared folder"},
+		{path: "A//B", wantErr: "path contains an empty segment"},
+		{path: "/Name", wantErr: "path contains an empty segment"},
 		{path: "A/B/", wantErr: "item name must not be empty"},
 		{path: "Shared-IT/", wantErr: "item name must not be empty"},
 		{path: "", wantErr: "item name must not be empty"},

@@ -45,6 +45,9 @@ func decryptFormField(t *testing.T, key []byte, field string) string {
 	if err != nil {
 		t.Fatalf("decode ciphertext: %v", err)
 	}
+	if len(ct) == 0 || len(ct)%aes.BlockSize != 0 {
+		t.Fatalf("ciphertext length %d is not a positive multiple of the AES block size", len(ct))
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		t.Fatalf("aes.NewCipher: %v", err)
@@ -54,6 +57,11 @@ func decryptFormField(t *testing.T, key []byte, field string) string {
 	padding := int(pt[len(pt)-1])
 	if padding < 1 || padding > aes.BlockSize || padding > len(pt) {
 		t.Fatalf("invalid PKCS#7 padding %d in decrypted field", padding)
+	}
+	for _, b := range pt[len(pt)-padding:] {
+		if int(b) != padding {
+			t.Fatalf("inconsistent PKCS#7 padding bytes in decrypted field")
+		}
 	}
 	return string(pt[:len(pt)-padding])
 }
@@ -83,10 +91,15 @@ func (rec *showWebsiteRecorder) form(t *testing.T) url.Values {
 }
 
 // registerShowWebsite registers a show_website.php handler on mux that
-// records the posted form and answers `accountadded` with the given aid (the
-// response shape lastpass-go's upsert decodes, per its client_test.go).
-func registerShowWebsite(t *testing.T, mux *http.ServeMux, aid string) *showWebsiteRecorder {
+// records the posted form and answers the given result msg with the given aid
+// (the response shape lastpass-go's upsert decodes, per its client_test.go).
+// An empty msg defaults to "accountadded" (the create response); edit/delete
+// tests pass "accountupdated"/"accountdeleted".
+func registerShowWebsite(t *testing.T, mux *http.ServeMux, aid, msg string) *showWebsiteRecorder {
 	t.Helper()
+	if msg == "" {
+		msg = "accountadded"
+	}
 	rec := &showWebsiteRecorder{}
 	mux.HandleFunc("/show_website.php", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
@@ -95,7 +108,7 @@ func registerShowWebsite(t *testing.T, mux *http.ServeMux, aid string) *showWebs
 		rec.mu.Lock()
 		rec.forms = append(rec.forms, r.PostForm)
 		rec.mu.Unlock()
-		fmt.Fprintf(w, `<xmlresponse><result aid="%s" msg="accountadded"></result></xmlresponse>`, aid)
+		fmt.Fprintf(w, `<xmlresponse><result aid="%s" msg="%s"></result></xmlresponse>`, aid, msg)
 	})
 	return rec
 }
@@ -121,7 +134,7 @@ func assertCommonAddForm(t *testing.T, form url.Values, plainURL string) {
 
 func TestVaultAddTypedNotePersonal(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "9999")
+	rec := registerShowWebsite(t, mux, "9999", "")
 
 	stdout, stderr, err := executeCmd(t, "", "vault", "add",
 		"--type=server",
@@ -166,7 +179,7 @@ func TestVaultAddTypedNotePersonal(t *testing.T) {
 // via sharedfolderid.
 func TestVaultAddTypedNoteShared(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "8888")
+	rec := registerShowWebsite(t, mux, "8888", "")
 
 	stdout, _, err := executeCmd(t, "", "vault", "add",
 		"--type=server",
@@ -200,7 +213,7 @@ func TestVaultAddTypedNoteShared(t *testing.T) {
 // TestVaultAddGenericNoteShared is the second plan M2 acceptance command.
 func TestVaultAddGenericNoteShared(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "8889")
+	rec := registerShowWebsite(t, mux, "8889", "")
 
 	_, _, err := executeCmd(t, "", "vault", "add",
 		"--type=generic", "--notes=free text", "Shared-IT/Test/Free Note")
@@ -225,7 +238,7 @@ func TestVaultAddGenericNoteShared(t *testing.T) {
 
 func TestVaultAddFreeTextNote(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "7777")
+	rec := registerShowWebsite(t, mux, "7777", "")
 
 	_, _, err := executeCmd(t, "", "vault", "add", "--notes=plain body\nline two", "My Note")
 	if err != nil {
@@ -248,7 +261,7 @@ func TestVaultAddFreeTextNote(t *testing.T) {
 
 func TestVaultAddPasswordItem(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "6666")
+	rec := registerShowWebsite(t, mux, "6666", "")
 
 	stdout, _, err := executeCmd(t, "", "vault", "add",
 		"--username=octocat", "--password=hunter2", "--url=https://github.com/login",
@@ -281,7 +294,7 @@ func TestVaultAddPasswordItem(t *testing.T) {
 
 func TestVaultAddPasswordPrompt(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "6667")
+	rec := registerShowWebsite(t, mux, "6667", "")
 
 	// stdin is not a terminal in tests, so readPassword falls back to a
 	// plain line read.
@@ -301,7 +314,7 @@ func TestVaultAddPasswordPrompt(t *testing.T) {
 
 func TestVaultAddDryRunMakesNoWriteCalls(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "5555")
+	rec := registerShowWebsite(t, mux, "5555", "")
 
 	stdout, _, err := executeCmd(t, "", "vault", "add", "--dry-run", "-o", "json",
 		"--username=octocat", "--password=hunter2", "--url=https://github.com/login",
@@ -337,7 +350,7 @@ func TestVaultAddDryRunMakesNoWriteCalls(t *testing.T) {
 
 func TestVaultAddDryRunSecureNote(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "5556")
+	rec := registerShowWebsite(t, mux, "5556", "")
 
 	stdout, _, err := executeCmd(t, "", "vault", "add", "--dry-run", "-o", "json",
 		"--type=server", "--field=Hostname=host01", "--notes=n",
@@ -367,9 +380,74 @@ func TestVaultAddDryRunSecureNote(t *testing.T) {
 	}
 }
 
+// TestVaultAddDryRunMasksSecretNoteFields pins the masking policy: values of
+// secret-named note fields are replaced with "(hidden)" in the preview,
+// non-secret fields stay verbatim, and the secret never reaches stdout.
+func TestVaultAddDryRunMasksSecretNoteFields(t *testing.T) {
+	_, mux := newVaultServer(t, testBlob(t))
+	rec := registerShowWebsite(t, mux, "5557", "")
+
+	stdout, _, err := executeCmd(t, "", "vault", "add", "--dry-run", "-o", "json",
+		"--type=server", "--field=Password=hunter2", "--field=Hostname=h",
+		"Masked Note")
+	if err != nil {
+		t.Fatalf("vault add --dry-run (masked): %v", err)
+	}
+	if rec.calls() != 0 {
+		t.Fatalf("show_website.php calls during --dry-run: got %d, want 0", rec.calls())
+	}
+	var got struct {
+		Fields map[string]string `json:"fields"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("parse dry-run JSON %q: %v", stdout, err)
+	}
+	if got.Fields["Password"] != "(hidden)" {
+		t.Errorf("dry-run Password field: got %q, want %q", got.Fields["Password"], "(hidden)")
+	}
+	if got.Fields["Hostname"] != "h" {
+		t.Errorf("dry-run Hostname field: got %q, want verbatim %q", got.Fields["Hostname"], "h")
+	}
+	if strings.Contains(stdout, "hunter2") {
+		t.Errorf("dry-run output leaks the password: %q", stdout)
+	}
+}
+
+// TestVaultAddDryRunEmitsCustomFieldNote: the typo warning must keep firing on
+// the --dry-run path, not just on a real write.
+func TestVaultAddDryRunEmitsCustomFieldNote(t *testing.T) {
+	newVaultServer(t, testBlob(t))
+
+	_, stderr, err := executeCmd(t, "", "vault", "add", "--dry-run",
+		"--type=server", "--field=Hostnme=host01", "Typo Dry Run")
+	if err != nil {
+		t.Fatalf("vault add --dry-run with typo'd field: %v", err)
+	}
+	want := "note: field \"Hostnme\" is not a \"Server\" template field; it will be stored as a custom field\n"
+	if stderr != want {
+		t.Errorf("stderr: got %q, want %q", stderr, want)
+	}
+}
+
+// TestVaultAddFailedBuildEmitsNoCustomFieldNote: when the build fails (here a
+// reserved field name), no custom-field note may be printed — warnings are
+// emitted only after a successful build.
+func TestVaultAddFailedBuildEmitsNoCustomFieldNote(t *testing.T) {
+	newVaultServer(t, testBlob(t))
+
+	_, stderr, err := executeCmd(t, "", "vault", "add",
+		"--type=server", "--field=NoteType=x", "Reserved Note")
+	if err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("reserved field name: got %v, want reserved-field error", err)
+	}
+	if strings.Contains(stderr, "will be stored as a custom field") {
+		t.Errorf("stderr: got %q, want no custom-field note after a failed build", stderr)
+	}
+}
+
 func TestVaultAddFieldTypoNote(t *testing.T) {
 	_, mux := newVaultServer(t, testBlob(t))
-	rec := registerShowWebsite(t, mux, "4444")
+	rec := registerShowWebsite(t, mux, "4444", "")
 
 	_, stderr, err := executeCmd(t, "", "vault", "add",
 		"--type=server", "--field=Hostnme=host01", "--field=Username=admin", "Typo Note")
@@ -430,7 +508,7 @@ func TestVaultAddMixedModeFlags(t *testing.T) {
 	newVaultServer(t, testBlob(t))
 
 	_, _, err := executeCmd(t, "", "vault", "add", "--type=server", "--username=u", "X")
-	if err == nil || !strings.Contains(err.Error(), "cannot mix --type with --username/--password/--url") {
+	if err == nil || !strings.Contains(err.Error(), "cannot mix --type with --username/--password/--url/--password-prompt") {
 		t.Errorf("mixed flags: got %v, want mixed-mode error", err)
 	}
 }
@@ -467,7 +545,7 @@ func TestVaultAddReadOnlyShareRefused(t *testing.T) {
 	b.Write(sharChunk(t, testEncryptionKey, testShareKey, "5002", "Shared-RO", true))
 	b.Write(blobChunk("ENDM", []byte("OK")))
 	_, mux := newVaultServer(t, b.Bytes())
-	rec := registerShowWebsite(t, mux, "3333")
+	rec := registerShowWebsite(t, mux, "3333", "")
 
 	_, _, err := executeCmd(t, "", "vault", "add", "--type=generic", "--notes=x", "Shared-RO/Note")
 	if err == nil || !strings.Contains(err.Error(), "read-only") {
@@ -475,5 +553,43 @@ func TestVaultAddReadOnlyShareRefused(t *testing.T) {
 	}
 	if rec.calls() != 0 {
 		t.Errorf("show_website.php calls for a read-only share: got %d, want 0", rec.calls())
+	}
+}
+
+// TestVaultAddUnknownSharedFolder: a path naming a shared folder that does not
+// exist in the blob surfaces the library's not-found error and writes nothing.
+func TestVaultAddUnknownSharedFolder(t *testing.T) {
+	_, mux := newVaultServer(t, testBlob(t))
+	rec := registerShowWebsite(t, mux, "2222", "")
+
+	_, _, err := executeCmd(t, "", "vault", "add", "--type=generic", "--notes=x", "Shared-Nope/X")
+	if err == nil || !strings.Contains(err.Error(), "shared folder Shared-Nope not found") {
+		t.Fatalf("unknown shared folder: got %v, want the library's not-found error", err)
+	}
+	if rec.calls() != 0 {
+		t.Errorf("show_website.php calls for an unknown shared folder: got %d, want 0", rec.calls())
+	}
+}
+
+// TestVaultAddSSHKeyMultilinePrivateKey: a multiline PEM in the SSH Key
+// template's Private Key field is accepted; notes.Serialize escapes the real
+// newlines to literal `\n` so the field is a single physical line on the wire.
+func TestVaultAddSSHKeyMultilinePrivateKey(t *testing.T) {
+	_, mux := newVaultServer(t, testBlob(t))
+	rec := registerShowWebsite(t, mux, "1111", "")
+
+	pem := "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----"
+	_, _, err := executeCmd(t, "", "vault", "add",
+		"--type=ssh-key", "--field=Private Key="+pem, "Keys/Deploy Key")
+	if err != nil {
+		t.Fatalf("vault add ssh-key with multiline private key: %v", err)
+	}
+
+	form := rec.form(t)
+	assertCommonAddForm(t, form, "http://sn")
+	wantExtra := "NoteType:SSH Key\nLanguage:en-US\n" +
+		`Private Key:-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----`
+	if got := decryptFormField(t, testEncryptionKey, form.Get("extra")); got != wantExtra {
+		t.Errorf("extra body:\n got %q\nwant %q", got, wantExtra)
 	}
 }

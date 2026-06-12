@@ -69,7 +69,10 @@ func init() {
 }
 
 // addPreview is the --dry-run rendering of the item that would be created.
-// The password value is never shown; it is replaced with "(hidden)".
+// Secret values are never shown: the password of a password item and the
+// values of secret-named note fields (see secretFieldNames) are replaced with
+// "(hidden)". Masking happens only in this preview — the account that would
+// actually be written keeps the real values.
 type addPreview struct {
 	Action   string            `json:"action"`
 	Path     string            `json:"path"`
@@ -87,6 +90,35 @@ type addPreview struct {
 // hiddenValue replaces secret values in --dry-run output.
 const hiddenValue = "(hidden)"
 
+// secretFieldNames lists the template field names (case-sensitive, exactly as
+// they appear in the templates) whose values are masked with hiddenValue in
+// the --dry-run preview.
+var secretFieldNames = map[string]bool{
+	"Password":      true,
+	"Passphrase":    true,
+	"Pin":           true,
+	"Security Code": true,
+	"Private Key":   true,
+	"License Key":   true,
+}
+
+// maskSecretFields returns a copy of fields with the values of secret-named
+// fields replaced by hiddenValue, for the --dry-run preview. The input map is
+// never mutated — the real build keeps the original values.
+func maskSecretFields(fields map[string]string) map[string]string {
+	if fields == nil {
+		return nil
+	}
+	masked := make(map[string]string, len(fields))
+	for name, value := range fields {
+		if secretFieldNames[name] && value != "" {
+			value = hiddenValue
+		}
+		masked[name] = value
+	}
+	return masked
+}
+
 // runVaultAdd implements `lpx vault add`: validate flags, build the account
 // offline, then either preview it (--dry-run, no network) or create it via
 // show_website.php.
@@ -99,7 +131,7 @@ func runVaultAdd(cmd *cobra.Command, path string) error {
 
 	itemFlagsGiven := flags.Username != "" || flags.Password != "" || flags.URL != "" || flags.PasswordPrompt
 	if flags.Type != "" && itemFlagsGiven {
-		return errors.New("cannot mix --type with --username/--password/--url")
+		return errors.New("cannot mix --type with --username/--password/--url/--password-prompt")
 	}
 	if flags.Password != "" && flags.PasswordPrompt {
 		return errors.New("--password and --password-prompt are mutually exclusive")
@@ -116,11 +148,10 @@ func runVaultAdd(cmd *cobra.Command, path string) error {
 	preview := addPreview{Action: "create", Path: path, Type: flags.Type, Notes: flags.Notes}
 	switch {
 	case flags.Type != "":
-		printCustomFieldNotes(cmd, flags.Type, fields)
 		account, err = vault.BuildSecureNoteAccount(vault.AddSecureNoteParams{
 			Path: path, TypeShort: flags.Type, Fields: fields, Notes: flags.Notes,
 		})
-		preview.Fields = fields
+		preview.Fields = maskSecretFields(fields)
 	case itemFlagsGiven:
 		password := flags.Password
 		if flags.PasswordPrompt {
@@ -145,6 +176,12 @@ func runVaultAdd(cmd *cobra.Command, path string) error {
 	}
 	if err != nil {
 		return err
+	}
+	// Typo warnings only after the build succeeded: a build error must not be
+	// preceded by notes about fields that were never going to be written. Both
+	// the --dry-run path and the real write emit them.
+	if flags.Type != "" {
+		printCustomFieldNotes(cmd, flags.Type, fields)
 	}
 
 	if GlobalFlags.DryRun {

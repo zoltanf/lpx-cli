@@ -45,7 +45,7 @@ type AddPasswordParams struct {
 // without the "Shared-" prefix means the personal vault (share ""). The last
 // segment is always the item name, the middle segments the group path. An
 // empty item name (empty path, trailing slash, or a bare shared-folder path)
-// is an error.
+// is an error, as is any empty intermediate segment ("A//B", "/Name").
 func SplitPath(p string) (share, group, name string, err error) {
 	segments := strings.Split(p, "/")
 	if strings.HasPrefix(segments[0], sharePrefix) {
@@ -58,6 +58,11 @@ func SplitPath(p string) (share, group, name string, err error) {
 	name = segments[len(segments)-1]
 	if name == "" {
 		return "", "", "", fmt.Errorf("invalid path %q: item name must not be empty", p)
+	}
+	for _, segment := range segments[:len(segments)-1] {
+		if segment == "" {
+			return "", "", "", fmt.Errorf("invalid path %q: path contains an empty segment", p)
+		}
 	}
 	group = strings.Join(segments[:len(segments)-1], "/")
 	return share, group, name, nil
