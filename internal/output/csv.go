@@ -3,15 +3,16 @@ package output
 import (
 	"encoding/csv"
 	"io"
-	"strings"
 )
 
 // renderCSV writes v as CSV using the same flattening rules as the table
 // renderer: a slice of objects becomes a header record plus one record per
 // element, a single object becomes header plus one record, scalars and
-// slices of scalars become single-field records. data is the JSON encoding
-// of v and supplies the column order.
-func renderCSV(w io.Writer, v any, data []byte) error {
+// slices of scalars become single-field records. An empty slice or empty
+// object emits nothing. data is the JSON encoding of v and supplies the
+// column order; pref, when non-empty, is the preferred column order
+// extracted from the pre-query data (see reorderKeys).
+func renderCSV(w io.Writer, v any, data []byte, pref []string) error {
 	cw := csv.NewWriter(w)
 	switch t := v.(type) {
 	case nil:
@@ -21,10 +22,14 @@ func renderCSV(w io.Writer, v any, data []byte) error {
 		if err != nil {
 			return err
 		}
+		if len(keys) == 0 {
+			return nil
+		}
+		keys = reorderKeys(keys, pref)
 		if err := cw.Write(upperAll(keys)); err != nil {
 			return err
 		}
-		if err := cw.Write(cellsFor(keys, t)); err != nil {
+		if err := cw.Write(cellsFor(keys, t, formatCell)); err != nil {
 			return err
 		}
 	case []any:
@@ -44,11 +49,12 @@ func renderCSV(w io.Writer, v any, data []byte) error {
 		if err != nil {
 			return err
 		}
+		keys = reorderKeys(keys, pref)
 		if err := cw.Write(upperAll(keys)); err != nil {
 			return err
 		}
 		for _, row := range rows {
-			if err := cw.Write(cellsFor(keys, row)); err != nil {
+			if err := cw.Write(cellsFor(keys, row, formatCell)); err != nil {
 				return err
 			}
 		}
@@ -59,22 +65,4 @@ func renderCSV(w io.Writer, v any, data []byte) error {
 	}
 	cw.Flush()
 	return cw.Error()
-}
-
-// cellsFor formats the values of row for the given keys, in key order.
-func cellsFor(keys []string, row map[string]any) []string {
-	cells := make([]string, len(keys))
-	for i, k := range keys {
-		cells[i] = formatCell(row[k])
-	}
-	return cells
-}
-
-// upperAll returns a copy of ss with every element uppercased.
-func upperAll(ss []string) []string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = strings.ToUpper(s)
-	}
-	return out
 }

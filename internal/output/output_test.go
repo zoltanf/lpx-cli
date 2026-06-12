@@ -42,6 +42,8 @@ func TestParseFormat(t *testing.T) {
 		{"csv", FormatCSV, false},
 		{"JSON", FormatJSON, false},
 		{" table ", FormatTable, false},
+		{"auto", FormatAuto, false},
+		{"AUTO", FormatAuto, false},
 		{"xml", FormatAuto, true},
 		{"jsonl", FormatAuto, true},
 	}
@@ -50,7 +52,7 @@ func TestParseFormat(t *testing.T) {
 		if tt.wantErr {
 			if err == nil {
 				t.Errorf("ParseFormat(%q): expected error, got nil", tt.in)
-			} else if !strings.Contains(err.Error(), "table, json, yaml, csv") {
+			} else if !strings.Contains(err.Error(), "auto, table, json, yaml, csv") {
 				t.Errorf("ParseFormat(%q): error %q does not list valid formats", tt.in, err)
 			}
 			continue
@@ -294,7 +296,7 @@ func TestRenderBadFormat(t *testing.T) {
 	if err == nil {
 		t.Fatal("Render with bad format: expected error, got nil")
 	}
-	if !strings.Contains(err.Error(), "table, json, yaml, csv") {
+	if !strings.Contains(err.Error(), "auto, table, json, yaml, csv") {
 		t.Errorf("bad format error %q does not list valid formats", err)
 	}
 }
@@ -310,6 +312,127 @@ func TestRenderBadQuery(t *testing.T) {
 	}
 	if buf.Len() != 0 {
 		t.Errorf("bad query wrote output before failing: %q", buf.String())
+	}
+}
+
+func TestSanitizeCell(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"plain", "plain"},
+		{"a\tb", "a b"},
+		{"a\nb", "a b"},
+		{"a\rb", "a b"},
+		{"a\r\nb", "a b"}, // CRLF collapses to a single space
+		{"a\t\nb", "a  b"},
+		{"\tlead", " lead"},
+		{"trail\n", "trail "},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := sanitizeCell(tt.in); got != tt.want {
+			t.Errorf("sanitizeCell(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestRenderTableSanitizesCells(t *testing.T) {
+	type note struct {
+		Name string `json:"name"`
+		Body string `json:"body"`
+		Kind string `json:"kind"`
+	}
+	notes := []note{
+		{Name: "a", Body: "line1\nline2\twith\ttabs\r\nend", Kind: "secure"},
+		{Name: "b", Body: "short", Kind: "plain"},
+	}
+	got := render(t, notes, FormatTable, "")
+	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("table with control chars: want 3 lines (header + 2 rows), got %d:\n%s", len(lines), got)
+	}
+	if !strings.Contains(lines[1], "line1 line2 with tabs end") {
+		t.Errorf("table row 1: control characters not collapsed to single spaces: %q", lines[1])
+	}
+	// Alignment: the KIND column must start at the same offset in every line.
+	kindCol := strings.Index(lines[0], "KIND")
+	if kindCol < 0 {
+		t.Fatalf("table header missing KIND column: %q", lines[0])
+	}
+	if idx := strings.Index(lines[1], "secure"); idx != kindCol {
+		t.Errorf("table row 1 misaligned: %q at %d, header KIND at %d\n%s", "secure", idx, kindCol, got)
+	}
+	if idx := strings.Index(lines[2], "plain"); idx != kindCol {
+		t.Errorf("table row 2 misaligned: %q at %d, header KIND at %d\n%s", "plain", idx, kindCol, got)
+	}
+
+	// The single-object table path must sanitize too.
+	got = render(t, notes[0], FormatTable, "")
+	if strings.Count(strings.TrimRight(got, "\n"), "\n") != 2 {
+		t.Errorf("single object table with control chars: want 3 KEY/value lines:\n%q", got)
+	}
+
+	// CSV must NOT be sanitized: it quotes control characters instead.
+	csvOut := render(t, notes[0], FormatCSV, "")
+	if !strings.Contains(csvOut, "line1\nline2\twith\ttabs\r\nend") {
+		t.Errorf("csv altered raw cell content:\n%q", csvOut)
+	}
+}
+
+func TestQueryFilterPreservesColumnOrder(t *testing.T) {
+	// A filter query returns the original objects; table and CSV columns
+	// must keep the original struct field order, not fall back to
+	// alphabetical order.
+	tbl := render(t, users, FormatTable, "[?disabled]")
+	header := strings.Fields(strings.SplitN(tbl, "\n", 2)[0])
+	wantHeader := []string{"NAME", "AGE", "DISABLED", "TAGS"}
+	if strings.Join(header, " ") != strings.Join(wantHeader, " ") {
+		t.Errorf("table header after [?disabled]: got %v, want %v", header, wantHeader)
+	}
+
+	csvOut := render(t, users, FormatCSV, "[?age >= `20`]")
+	if !strings.HasPrefix(csvOut, "NAME,AGE,DISABLED,TAGS\n") {
+		t.Errorf("csv header after filter query: got:\n%s", csvOut)
+	}
+
+	// Single-object query result keeps original key order too.
+	tbl = render(t, users, FormatTable, "[1]")
+	lines := strings.Split(strings.TrimRight(tbl, "\n"), "\n")
+	wantKeys := []string{"NAME", "AGE", "DISABLED", "TAGS"}
+	if len(lines) != len(wantKeys) {
+		t.Fatalf("table after [1]: want %d lines, got %d:\n%s", len(wantKeys), len(lines), tbl)
+	}
+	for i, line := range lines {
+		if k := strings.Fields(line)[0]; k != wantKeys[i] {
+			t.Errorf("table after [1] line %d: key %q, want %q", i, k, wantKeys[i])
+		}
+	}
+}
+
+func TestQueryNewKeysAppendedSorted(t *testing.T) {
+	// Keys invented by the query (not present in the original data) come
+	// after the original-order keys, in sorted order.
+	csvOut := render(t, users, FormatCSV, "[].{name: name, z_extra: age, b_extra: disabled}")
+	if !strings.HasPrefix(csvOut, "NAME,B_EXTRA,Z_EXTRA\n") {
+		t.Errorf("csv header with invented keys: got:\n%s", csvOut)
+	}
+}
+
+func TestQueryScalarInputSortedOrder(t *testing.T) {
+	// When the original data has no key order to offer (scalar input), the
+	// post-query column order stays sorted.
+	got := render(t, 5, FormatCSV, "{b: @, a: @}")
+	if got != "A,B\n5,5\n" {
+		t.Errorf("csv from scalar-input query: got %q, want %q", got, "A,B\n5,5\n")
+	}
+}
+
+func TestRenderCSVEmptyObject(t *testing.T) {
+	if got := render(t, map[string]string{}, FormatCSV, ""); got != "" {
+		t.Errorf("csv empty object: got %q, want empty", got)
+	}
+	if got := render(t, map[string]string{}, FormatTable, ""); got != "" {
+		t.Errorf("table empty object: got %q, want empty", got)
 	}
 }
 

@@ -30,13 +30,15 @@ const (
 )
 
 // validFormats is the list shown in error messages for unknown formats.
-const validFormats = "table, json, yaml, csv"
+const validFormats = "auto, table, json, yaml, csv"
 
 // ParseFormat converts a user-supplied -o flag value into a Format. The empty
-// string parses to FormatAuto; matching is case-insensitive.
+// string and "auto" parse to FormatAuto; matching is case-insensitive.
 func ParseFormat(s string) (Format, error) {
 	f := Format(strings.ToLower(strings.TrimSpace(s)))
 	switch f {
+	case "auto":
+		return FormatAuto, nil
 	case FormatAuto, FormatTable, FormatJSON, FormatYAML, FormatCSV:
 		return f, nil
 	}
@@ -58,6 +60,15 @@ func Render(w io.Writer, v any, format Format, query string) error {
 	// Round-trip through JSON so every format sees json-tag field names,
 	// and keep the encoded bytes: they preserve struct field order, which
 	// table/CSV use for stable column ordering.
+	//
+	// Precision note: json.Unmarshal decodes every number into float64, so
+	// integers with magnitude >= 2^53 lose precision wherever the decoded
+	// value is rendered (table, CSV, and any post-query output). Decoding
+	// with json.Decoder.UseNumber() would keep them exact, but go-jmespath
+	// compares numbers as float64, so queries like [?age >= `20`] would
+	// stop matching json.Number values; we accept the float64 trade-off.
+	// The no-query JSON/YAML paths render from the original encoded bytes
+	// and are unaffected.
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("encode value: %w", err)
@@ -67,14 +78,20 @@ func Render(w io.Writer, v any, format Format, query string) error {
 		return fmt.Errorf("decode value: %w", err)
 	}
 
+	// pref is the preferred table/CSV column order. Without a query the
+	// encoded bytes already carry struct field order; after a query the
+	// result is re-marshaled from Go maps (sorted keys), so capture the
+	// pre-query key order first and let the renderers restore it.
+	var pref []string
 	if query != "" {
+		pref = allKeys(data)
 		val, err = ApplyQuery(val, query)
 		if err != nil {
 			return err
 		}
 		// Re-encode the query result so table/CSV column order is
 		// derived from it (Go maps sort keys when marshaled, which
-		// keeps the order deterministic).
+		// keeps the order deterministic for keys not in pref).
 		data, err = json.Marshal(val)
 		if err != nil {
 			return fmt.Errorf("encode query result: %w", err)
@@ -87,9 +104,9 @@ func Render(w io.Writer, v any, format Format, query string) error {
 	case FormatYAML:
 		return renderYAML(w, data)
 	case FormatTable:
-		return renderTable(w, val, data)
+		return renderTable(w, val, data, pref)
 	case FormatCSV:
-		return renderCSV(w, val, data)
+		return renderCSV(w, val, data, pref)
 	default:
 		return fmt.Errorf("unknown output format %q (valid formats: %s)", string(format), validFormats)
 	}
