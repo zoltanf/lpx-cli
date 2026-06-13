@@ -43,6 +43,40 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# Homebrew tap publishing (as a Cask — GoReleaser deprecated `brews:` formulae
+# in favour of `homebrew_casks:`).
+#
+# Before the FIRST tagged release you must create the tap repository
+# github.com/zoltanf/homebrew-tools (an empty public repo is enough) and expose
+# a token with write access to it as the HOMEBREW_TAP_GITHUB_TOKEN secret in the
+# release workflow. Until then, leave the secret unset: skip_upload is gated on
+# it, so a missing tap/token simply skips the cask push instead of failing the
+# release. Removing this whole `homebrew_casks:` block is also safe if no tap is
+# wanted — the binary archives and checksums still publish.
+homebrew_casks:
+  - name: lpx
+    repository:
+      owner: zoltanf
+      name: homebrew-tools
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    # Skip the cask push automatically for prereleases, and (via the template)
+    # whenever the tap token is absent — keeps releases green before the tap
+    # exists.
+    skip_upload: '{{ or (eq .Env.HOMEBREW_TAP_GITHUB_TOKEN "") .Prerelease }}'
+    homepage: "https://github.com/zoltanf/lpx-cli"
+    description: "Go CLI replacing lastpass-cli: vault operations + LastPass Enterprise admin."
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser@users.noreply.github.com
+    # Strip the macOS quarantine attribute so the unsigned binary runs without a
+    # Gatekeeper prompt after `brew install`.
+    hooks:
+      post:
+        install: |
+          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/lpx"]
+          end
+
 snapshot:
   version_template: "{{ incpatch .Version }}-dev"
 

@@ -16,8 +16,8 @@ spec-compliance review and a code-quality review; commit per task.
 | T6 | `vault edit` + `vault rm` (`--dry-run`, confirm) | M3 | done (`e83a7e3`) |
 | T7 | `vault shares ls` + `shares members` | M4 | done (`d3c228b`) |
 | T8 | Enterprise API client + credentials + `enterprise ping` | M5 | done (`8808d64`) |
-| T9 | Enterprise `users` + `groups` commands | M6 | pending |
-| T10 | Distribution: installer, SMOKE.md, README, docs | M7 | pending |
+| T9 | Enterprise `users` + `groups` commands | M6 | done (`8fbbf09`) |
+| T10 | Distribution: installer, SMOKE.md, README, docs | M7 | done |
 | T11 | Final whole-branch code review + fixes | — | pending |
 
 Statuses: pending → in-progress → spec-review → quality-review → done.
@@ -30,6 +30,17 @@ Statuses: pending → in-progress → spec-review → quality-review → done.
 3. Enterprise rate limits: default 100 ms throttle, `--throttle` flag, back off on 429.
 4. `vault add` for plain password items: **yes** (`--username/--password/--url`).
 5. Telemetry: no.
+
+## Final state
+
+Vault read (M1), typed Secure Note + password-item write (M2), edit/delete (M3),
+shared-folder inspection (M4), the Enterprise API foundation (M5), and the full
+Enterprise users/groups surface (M6) are all implemented. Distribution (M7) adds
+`scripts/install.sh` (checksum-verified one-line installer), `scripts/release.sh`
+(manual GoReleaser wrapper), a GoReleaser `homebrew_casks` tap config (gated on
+`HOMEBREW_TAP_GITHUB_TOKEN`, safe to ship before the tap exists), a full README,
+`SMOKE.md`, and `docs/configuration.md`. Only the live smoke test against a real
+account remains before tagging the first release.
 
 ## Live-test gate
 

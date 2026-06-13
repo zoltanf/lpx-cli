@@ -1,0 +1,169 @@
+# lpx manual smoke test
+
+Run this checklist by hand against a **real LastPass account** before tagging a
+release. It exercises every command path that unit/integration tests cover only
+against mocks. Pure-logic behaviour (note serialization, output formatting) is
+already covered by `go test ./...`; this list is about the live wire protocol.
+
+> [!WARNING]
+> **Use a DEDICATED TEST ACCOUNT for the enterprise steps — never a real admin
+> account.** `users delete`, `users disable`, and group changes hit the live
+> org. For the vault steps, write only into a disposable test folder such as
+> `Shared-LPX-CI/` so a mistake never touches production secrets.
+
+Conventions below:
+
+- `$LPX` is the binary under test (`./lpx`, `/tmp/lpx`, or an installed `lpx`).
+- Replace `Shared-LPX-CI` with your test folder and `test.user@example.com`
+  with your enterprise test user.
+- "web vault" means https://lastpass.com/ (or https://lastpass.eu/) opened in a
+  browser, logged in as the same account.
+
+---
+
+## A. Build / install
+
+1. **Build the binary and confirm the version string.**
+   ```sh
+   go build -o ./lpx ./cmd/lpx && ./lpx version
+   ```
+   Expect: `lpx <version> (<commit>, built <date>, go1.26.x, <os>/<arch>)`. On a
+   release build (via the installer) the version/commit/date are real, not
+   `0.1.0-dev`/`none`/`unknown`.
+
+## B. Vault session
+
+2. **Log in (interactive password + TOTP).**
+   ```sh
+   ./lpx vault login test.user@example.com --otp 123456
+   ```
+   Expect: a password prompt on stderr, then a success line. A
+   `session.json` (mode `0600`) appears in the config dir. Omit `--otp` and the
+   tool should still complete MFA via the out-of-band/retry path.
+
+3. **Show session status (local only).**
+   ```sh
+   ./lpx vault status
+   ```
+   Expect: the username, a recent `created_at`, a small age, and the base URL —
+   no network call.
+
+## C. Vault read
+
+4. **List everything.**
+   ```sh
+   ./lpx vault ls
+   ```
+   Expect: a table with id, group, name, username, last-modified columns.
+
+5. **List with a glob and pipe to jq (JSON-when-piped + `-o`/`-q`).**
+   ```sh
+   ./lpx vault ls 'Shared-LPX-CI/*' -o json | jq '.[].name'
+   ./lpx vault ls 'Shared-*/**' -q '[].name'
+   ```
+   Expect: only items under matching paths; `*` does not cross `/`, `**` does.
+
+6. **Show one item.**
+   ```sh
+   ./lpx vault show 'Shared-LPX-CI/Existing Item'
+   ```
+   Expect: full detail including the password. Try an ambiguous bare name and
+   confirm it lists candidate IDs instead of guessing.
+
+## D. Vault write — the M2 acceptance
+
+7. **Add a typed Server Secure Note, then verify in the web vault.**
+   ```sh
+   ./lpx vault add --type server \
+     --field 'Hostname=host01.example.com' \
+     --field 'Username=admin' \
+     --field 'Password=s3cret' \
+     'Shared-LPX-CI/Smoke/Server Note'
+   ```
+   Expect: success. **Open the web vault** and confirm it renders as a typed
+   *Server* Secure Note with Hostname/Username/Password populated — not a plain
+   note. This is the core hypothesis of the whole project.
+
+8. **Add a generic free-text note.**
+   ```sh
+   ./lpx vault add --type generic --notes 'just some free text' \
+     'Shared-LPX-CI/Smoke/Free Note'
+   ```
+   Expect: success; opens in the web vault as a generic note with that body.
+
+9. **Edit a single field, then verify in the web vault.**
+   ```sh
+   ./lpx vault edit 'Shared-LPX-CI/Smoke/Server Note' --field 'Hostname=host02.example.com'
+   ./lpx vault show 'Shared-LPX-CI/Smoke/Server Note'
+   ```
+   Expect: only Hostname changed; Username/Password intact. Confirm the new
+   Hostname in the web vault too.
+
+10. **Rename / move within the same share.**
+    ```sh
+    ./lpx vault edit 'Shared-LPX-CI/Smoke/Server Note' --rename 'Shared-LPX-CI/Smoke/Server Note Renamed'
+    ```
+    Expect: success; `vault ls 'Shared-LPX-CI/**'` shows the new path.
+
+11. **Delete with confirmation (and `--dry-run` first).**
+    ```sh
+    ./lpx vault rm 'Shared-LPX-CI/Smoke/Free Note' --dry-run
+    ./lpx vault rm 'Shared-LPX-CI/Smoke/Free Note'
+    ```
+    Expect: dry-run previews and writes nothing; the real run prompts on stderr
+    and deletes only after `y`. Repeat the create+delete for the Server note to
+    leave the folder clean.
+
+## E. Shared folders
+
+12. **List shared folders and inspect members.**
+    ```sh
+    ./lpx vault shares ls
+    ./lpx vault shares members Shared-LPX-CI
+    ```
+    Expect: `shares ls` lists each folder with id, read-only flag, item count;
+    `members` lists users/groups with read-only vs read-write access.
+
+## F. Enterprise (DEDICATED TEST ACCOUNT ONLY)
+
+13. **Verify credentials.**
+    ```sh
+    ./lpx enterprise ping
+    ```
+    Expect: the count of users in the org. A FAIL here means bad `cid`/`provhash`.
+
+14. **List and show users.**
+    ```sh
+    ./lpx enterprise users ls --filter '@example.com'
+    ./lpx enterprise users show test.user@example.com
+    ```
+    Expect: filtered user list (client-side substring match) and one user's
+    detail.
+
+15. **Disable → enable round-trip.**
+    ```sh
+    ./lpx enterprise users disable test.user@example.com
+    # confirm in the LP admin console within 60s, then:
+    ./lpx enterprise users enable test.user@example.com
+    ```
+    Expect: disable prompts for confirmation (unless `-y`); the admin console
+    reflects the change; enable restores it. Leave the user enabled.
+
+16. **Group membership round-trip.**
+    ```sh
+    ./lpx enterprise groups ls
+    ./lpx enterprise groups show 'LPX CI Test Group'
+    ./lpx enterprise groups add-user test.user@example.com --to 'LPX CI Test Group'
+    ./lpx enterprise groups remove-user test.user@example.com --from 'LPX CI Test Group'
+    ```
+    Expect: add then remove both succeed; `groups show` reflects the membership
+    between the two calls.
+
+## G. Cleanup
+
+17. **Log out.**
+    ```sh
+    ./lpx vault logout
+    ```
+    Expect: server-side session invalidated and `session.json` removed. Running
+    it again while logged out is not an error.

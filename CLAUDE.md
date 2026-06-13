@@ -8,11 +8,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **The authoritative spec is [docs/project-plan.md](docs/project-plan.md).** Read it before implementing anything — it contains the wire-protocol cheat sheet (§5), the Secure Note `extra`-body format spec and all 19 note templates (§6), milestone acceptance criteria (§7), and resolved/open design decisions (§9). Do not re-derive protocol details; they are already captured there.
 
-## Current status: M0 (scaffold)
+## Current status: M1–M7 implemented (pre-release)
 
-Only `lpx version` and `--help` work. Every other command is a Cobra stub returning `not implemented yet — see project plan milestone Mx`; internal packages stub with a package-level `ErrNotImplemented`. Milestones M1–M7 (vault read → Secure Note write → edit/delete → shares → enterprise → distribution) are defined in the plan. When implementing a milestone, replace the stubs in place — the command tree and package layout are already final.
-
-The key future dependency `ansd/lastpass-go` is **not yet in go.mod**; it gets added in M1. Current deps are only cobra and go-jmespath.
+All v1 milestones are implemented on `feature/m1-m7`: vault read (`login`/`status`/`logout`/`ls`/`show`), typed Secure Note + password-item write (`add`), `edit`/`rm`, shared-folder inspection (`shares ls`/`members`), the Enterprise API client (`ping`), and the full Enterprise `users`/`groups` surface — plus distribution (M7): `scripts/install.sh`, `scripts/release.sh`, a GoReleaser Homebrew-cask tap config, README, `SMOKE.md`, and `docs/configuration.md`. The command tree and package layout described below are final; no Cobra stubs remain. The remaining work is the final whole-branch review (T11) and a live-account smoke test (see [docs/execution-status.md](docs/execution-status.md)). `ansd/lastpass-go` is in go.mod alongside cobra and go-jmespath.
 
 ## Commands
 

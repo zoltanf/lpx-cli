@@ -26,3 +26,10 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Token with write access to the zoltanf/homebrew-tools tap repo, used
+          # by the homebrew_casks section of .goreleaser.yaml. This secret may be
+          # absent: until the tap repo + secret exist, the cask push is skipped
+          # (skip_upload is gated on the token being non-empty) and the rest of
+          # the release still publishes. Create the secret before the first
+          # release if you want the Homebrew cask published.
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
