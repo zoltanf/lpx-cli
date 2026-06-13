@@ -40,7 +40,11 @@ func enterpriseClient() (*enterprise.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	baseURL := auth.BaseURL()
+	if err := auth.ValidateBaseURL(baseURL); err != nil {
+		return nil, err
+	}
 	return enterprise.New(creds.CID, creds.ProvHash,
-		enterprise.WithBaseURL(auth.BaseURL()),
+		enterprise.WithBaseURL(baseURL),
 		enterprise.WithThrottle(enterpriseFlags.Throttle)), nil
 }

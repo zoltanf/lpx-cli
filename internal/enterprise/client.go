@@ -53,6 +53,21 @@ func (e *APIError) Error() string {
 	return "enterprise API: " + strings.Join(e.Errors, "; ")
 }
 
+// HTTPError is a non-2xx response from the enterprise API. It carries the
+// status code so callers (notably TranslateError) can recognize an auth
+// rejection (401/403) without string matching.
+type HTTPError struct {
+	StatusCode int
+	Cmd        string
+	// Body is a redacted, truncated snippet of the response body.
+	Body string
+}
+
+// Error implements the error interface.
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("%s: HTTP %d: %s", e.Cmd, e.StatusCode, e.Body)
+}
+
 // Client talks to the LastPass Enterprise provisioning API. It is safe for
 // concurrent use; requests are serialized to enforce the throttle.
 type Client struct {
@@ -203,7 +218,7 @@ func (c *Client) doOnce(ctx context.Context, cmd string, body []byte) (json.RawM
 		return nil, retryAfter, errRateLimited
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, 0, fmt.Errorf("%s: HTTP %d: %s", cmd, resp.StatusCode, c.snippet(respBody))
+		return nil, 0, &HTTPError{StatusCode: resp.StatusCode, Cmd: cmd, Body: c.snippet(respBody)}
 	}
 
 	var env envelope

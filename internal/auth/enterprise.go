@@ -3,9 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"runtime"
 
 	"github.com/zoltanf/lpx-cli/internal/config"
 )
@@ -58,7 +56,7 @@ func LoadEnterpriseCreds() (EnterpriseCreds, error) {
 		}
 		return EnterpriseCreds{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	warnLoosePerms(path)
+	warnLoosePerms(path, "enterprise credentials")
 
 	creds := EnterpriseCreds{CID: kv[envEnterpriseCID], ProvHash: kv[envEnterpriseProvHash]}
 	if creds.CID == "" || creds.ProvHash == "" {
@@ -70,14 +68,17 @@ func LoadEnterpriseCreds() (EnterpriseCreds, error) {
 // validateCreds applies lenient sanity checks: CID digits-only, ProvHash
 // non-empty (already guaranteed by callers).
 func validateCreds(c EnterpriseCreds, source string) (EnterpriseCreds, error) {
+	// Reject an empty CID first: the digit loop below has nothing to iterate
+	// over for "", so without this check an empty company id would slip
+	// through as "valid".
+	if c.CID == "" {
+		return EnterpriseCreds{}, fmt.Errorf("invalid %s from %s: company id is empty", envEnterpriseCID, source)
+	}
 	for _, r := range c.CID {
 		if r < '0' || r > '9' {
 			return EnterpriseCreds{}, fmt.Errorf(
 				"invalid %s from %s: company id must be numeric, got %q", envEnterpriseCID, source, c.CID)
 		}
-	}
-	if c.CID == "" {
-		return EnterpriseCreds{}, fmt.Errorf("invalid %s from %s: company id is empty", envEnterpriseCID, source)
 	}
 	return c, nil
 }
@@ -89,21 +90,4 @@ func noCredsError(path string) error {
 		"%w: set %s and %s, or create %s with those keys as KEY=VALUE lines (file mode 0600); "+
 			"cid and provhash come from the LastPass admin console under Settings → Provisioning API",
 		ErrNoEnterpriseCreds, envEnterpriseCID, envEnterpriseProvHash, path)
-}
-
-// warnLoosePerms logs a warning if the enterprise.env file is group- or
-// world-readable. Skipped on Windows, where Unix permission bits are not
-// meaningful.
-func warnLoosePerms(path string) {
-	if runtime.GOOS == "windows" {
-		return
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return
-	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		slog.Warn("enterprise credentials file is readable by other users; run chmod 600",
-			"path", path, "mode", fmt.Sprintf("%04o", perm))
-	}
 }

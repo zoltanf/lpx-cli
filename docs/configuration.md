@@ -31,7 +31,8 @@ The config directory itself is `0700`.
 | Variable | Used by | Effect |
 |----------|---------|--------|
 | `LPX_CONFIG_DIR` | everything | Override the config directory entirely (see above). |
-| `LPX_BASE_URL` | vault commands | Override the LastPass server base URL. Set to `https://lastpass.eu` for EU-datacenter accounts. Defaults to `https://lastpass.com`. The value used at login is also persisted into `session.json` and reused by later commands. |
+| `LPX_BASE_URL` | vault + enterprise commands | Override the LastPass server base URL. Set to `https://lastpass.eu` for EU-datacenter accounts. Defaults to `https://lastpass.com`. The value used at login is also persisted into `session.json` and reused by later commands. A non-`https://` value is **rejected** unless the host is loopback or `LPX_ALLOW_INSECURE=1` is set (see below). |
+| `LPX_ALLOW_INSECURE` | vault + enterprise commands | Set to `1` to permit a non-`https://` `LPX_BASE_URL`. **This transmits the master password, session token, and provhash in cleartext** and is only intended for loopback proxying/debugging; a warning is logged when it takes effect. Loopback hosts (`127.0.0.1`, `localhost`, `::1`) are always allowed without it. |
 | `LPX_ENTERPRISE_CID` | enterprise commands | Numeric company id. If set, takes precedence over `enterprise.env`. Must be set together with `LPX_ENTERPRISE_PROVHASH`. |
 | `LPX_ENTERPRISE_PROVHASH` | enterprise commands | Provisioning hash (secret). Must be set together with `LPX_ENTERPRISE_CID`. |
 

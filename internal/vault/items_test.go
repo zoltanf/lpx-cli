@@ -58,6 +58,15 @@ func TestFromAccountSharedFullPath(t *testing.T) {
 	}
 }
 
+func TestIsSecureNote(t *testing.T) {
+	if !IsSecureNote(&lastpass.Account{URL: "http://sn"}) {
+		t.Error("IsSecureNote(http://sn) = false, want true")
+	}
+	if IsSecureNote(&lastpass.Account{URL: "https://github.com"}) {
+		t.Error("IsSecureNote(https://github.com) = true, want false")
+	}
+}
+
 func TestFromAccountTypedSecureNote(t *testing.T) {
 	a := &lastpass.Account{
 		ID:    "9",

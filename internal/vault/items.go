@@ -77,7 +77,7 @@ func FromAccount(a *lastpass.Account) Item {
 		Username:     a.Username,
 		LastModified: rfc3339FromUnix(a.LastModifiedGMT),
 	}
-	if a.URL == secureNoteURL {
+	if IsSecureNote(a) {
 		noteType, _, _ := notes.Parse(a.Notes)
 		it.NoteType = noteType
 	} else {
@@ -108,7 +108,7 @@ func DetailFromAccount(a *lastpass.Account) Detail {
 		Password:     a.Password,
 		LastModified: rfc3339FromUnix(a.LastModifiedGMT),
 	}
-	if a.URL == secureNoteURL {
+	if IsSecureNote(a) {
 		noteType, fields, body := notes.Parse(a.Notes)
 		// For an untyped (free-text) note Parse returns ("", nil, Notes),
 		// so Notes carries the whole body either way.

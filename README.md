@@ -100,7 +100,7 @@ lpx enterprise users ls --filter '@example.com' -o csv
 State lives in one directory, resolved as: `$LPX_CONFIG_DIR` if set, else `%AppData%\lpx-cli\` on Windows, else `$HOME/.lpx-cli` on macOS/Linux. The directory is created `0700` on first write.
 
 - `session.json` — the persisted vault session. **It holds the derived vault key and a live session cookie**, written `0600`. Treat it like a plaintext password file: anyone who can read it can decrypt your vault and act as you until logout. On shared machines keep sessions short and run `lpx vault logout` when done.
-- `LPX_BASE_URL` — override the LastPass server. Set to `https://lastpass.eu` for EU-datacenter accounts (default `https://lastpass.com`).
+- `LPX_BASE_URL` — override the LastPass server. Set to `https://lastpass.eu` for EU-datacenter accounts (default `https://lastpass.com`). A non-`https://` value is rejected unless the host is loopback or `LPX_ALLOW_INSECURE=1` is set, which transmits secrets in cleartext.
 
 Full reference, including every `session.json` field and the security model: [`docs/configuration.md`](docs/configuration.md).
 

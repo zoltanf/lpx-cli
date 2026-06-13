@@ -184,10 +184,14 @@ func TestPost429GivesUpAfterRetries(t *testing.T) {
 }
 
 func TestPost429HonorsRetryAfter(t *testing.T) {
+	var mu sync.Mutex
 	var times []time.Time
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		times = append(times, time.Now())
-		if len(times) == 1 {
+		n := len(times)
+		mu.Unlock()
+		if n == 1 {
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
@@ -217,9 +221,12 @@ func TestPostContextCanceledDuringBackoff(t *testing.T) {
 }
 
 func TestPostThrottleSpacing(t *testing.T) {
+	var mu sync.Mutex
 	var times []time.Time
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		times = append(times, time.Now())
+		mu.Unlock()
 		fmt.Fprint(w, `{"status":"OK"}`)
 	})
 	c.throttle = 50 * time.Millisecond
@@ -229,6 +236,8 @@ func TestPostThrottleSpacing(t *testing.T) {
 			t.Fatalf("Post #%d: %v", i, err)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(times) != 2 {
 		t.Fatalf("server saw %d requests, want 2", len(times))
 	}

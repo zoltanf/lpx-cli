@@ -122,7 +122,7 @@ func runEnterpriseUsersLs(cmd *cobra.Command) error {
 	}
 	users, err := client.GetUsers(cmd.Context(), "")
 	if err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 
 	filter := strings.ToLower(enterpriseUsersLsFilter)
@@ -154,7 +154,7 @@ func runEnterpriseUsersShow(cmd *cobra.Command, email string) error {
 	}
 	users, err := client.GetUsers(cmd.Context(), email)
 	if err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 	// The server treats the filter as an exact lookup, but don't trust that
 	// blindly — render only a username match, never an arbitrary first row.
@@ -163,7 +163,7 @@ func runEnterpriseUsersShow(cmd *cobra.Command, email string) error {
 			return output.Render(cmd.OutOrStdout(), u, format, GlobalFlags.Query)
 		}
 	}
-	return fmt.Errorf("user %q not found", email)
+	return fmt.Errorf("user %q not found (try `lpx enterprise users ls` to list users)", email)
 }
 
 // runEnterpriseUsersSetDisabled implements `users disable` (with
@@ -196,7 +196,7 @@ func runEnterpriseUsersSetDisabled(cmd *cobra.Command, email string, disabled bo
 		return err
 	}
 	if err := client.SetUserDisabled(cmd.Context(), email, disabled); err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s %s.\n", past, email)
 	return nil
@@ -238,7 +238,7 @@ func runEnterpriseUsersDelete(cmd *cobra.Command, email string) error {
 		return err
 	}
 	if err := client.DeleteUser(cmd.Context(), email, action); err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Deleted %s (action: %s).\n", email, mode)
 	return nil

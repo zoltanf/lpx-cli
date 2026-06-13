@@ -170,6 +170,80 @@ func TestBaseURLOverride(t *testing.T) {
 	}
 }
 
+func TestValidateBaseURL(t *testing.T) {
+	t.Setenv(envAllowInsecure, "")
+
+	// https always passes.
+	for _, u := range []string{"https://lastpass.com", "https://lastpass.eu"} {
+		if err := ValidateBaseURL(u); err != nil {
+			t.Errorf("ValidateBaseURL(%q) = %v, want nil", u, err)
+		}
+	}
+
+	// Loopback http passes without the env var (keeps httptest working).
+	for _, u := range []string{"http://127.0.0.1:8080", "http://localhost:9000", "http://[::1]:1234"} {
+		if err := ValidateBaseURL(u); err != nil {
+			t.Errorf("ValidateBaseURL(%q) = %v, want nil (loopback exempt)", u, err)
+		}
+	}
+
+	// Non-loopback http is rejected.
+	if err := ValidateBaseURL("http://lastpass.example"); err == nil {
+		t.Error("ValidateBaseURL(http://lastpass.example) = nil, want error")
+	} else if !strings.Contains(err.Error(), envAllowInsecure) {
+		t.Errorf("rejection should mention the override env var, got %q", err)
+	}
+}
+
+func TestValidateBaseURLAllowInsecure(t *testing.T) {
+	t.Setenv(envAllowInsecure, "1")
+	buf := captureLogs(t)
+
+	if err := ValidateBaseURL("http://lastpass.example"); err != nil {
+		t.Fatalf("ValidateBaseURL with override set = %v, want nil", err)
+	}
+	if !strings.Contains(buf.String(), "cleartext") {
+		t.Errorf("expected an insecure-base-URL warning, got logs: %q", buf.String())
+	}
+}
+
+func TestLoadSessionWarnsOnLoosePerms(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LPX_CONFIG_DIR", dir)
+	s := testSession(t)
+	if err := SaveSession(s); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "session.json"), 0o644); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	buf := captureLogs(t)
+
+	if _, err := LoadSession(); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	if !strings.Contains(buf.String(), "chmod 600") {
+		t.Errorf("expected loose-perms warning, got logs: %q", buf.String())
+	}
+}
+
+func TestLoadSessionNoWarnOnTightPerms(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LPX_CONFIG_DIR", dir)
+	s := testSession(t)
+	if err := SaveSession(s); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	buf := captureLogs(t)
+
+	if _, err := LoadSession(); err != nil {
+		t.Fatalf("LoadSession: %v", err)
+	}
+	if strings.Contains(buf.String(), "chmod") {
+		t.Errorf("unexpected perms warning on 0600 session: %q", buf.String())
+	}
+}
+
 func TestSaveSessionAtomicOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("LPX_CONFIG_DIR", dir)

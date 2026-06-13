@@ -120,6 +120,13 @@ func TestLoadEnterpriseCredsNonNumericCID(t *testing.T) {
 	}
 }
 
+func TestValidateCredsEmptyCID(t *testing.T) {
+	_, err := validateCreds(EnterpriseCreds{CID: "", ProvHash: "abc"}, "test")
+	if err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("validateCreds with empty CID = %v, want empty-cid error", err)
+	}
+}
+
 // captureLogs redirects slog's default logger to a buffer for the test.
 func captureLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()

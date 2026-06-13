@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -56,15 +59,70 @@ type Cookie struct {
 	Value string `json:"value"`
 }
 
+// envAllowInsecure, when set to "1", permits a non-https LPX_BASE_URL that
+// would otherwise be rejected by ValidateBaseURL. It exists as a deliberate
+// escape hatch for proxying/debugging; using it transmits the master
+// password, session token, and provisioning hash in cleartext.
+const envAllowInsecure = "LPX_ALLOW_INSECURE"
+
 // BaseURL returns the LastPass server base URL. It honors the LPX_BASE_URL
 // environment variable (trailing slashes stripped) so that unit tests can
 // point lpx at an httptest server and EU-datacenter users can set
 // https://lastpass.eu; otherwise it defaults to https://lastpass.com.
+//
+// BaseURL does not enforce a scheme — call ValidateBaseURL on the result
+// before using it to send credentials.
 func BaseURL() string {
 	if v := os.Getenv(envBaseURL); v != "" {
 		return strings.TrimRight(v, "/")
 	}
 	return "https://lastpass.com"
+}
+
+// ValidateBaseURL rejects a base URL that would transmit secrets (master
+// password, session token, provhash) in cleartext. Both the vault and
+// enterprise CLI paths must call it right after resolving BaseURL().
+//
+// An https:// URL always passes. A non-https URL passes only when:
+//
+//   - its host is loopback (127.0.0.1, ::1, or localhost) — this keeps the
+//     httptest servers used by the test suite working without any env var; or
+//   - LPX_ALLOW_INSECURE=1 is set, in which case it passes with a slog.Warn
+//     spelling out that secrets travel in cleartext.
+//
+// Anything else (e.g. http://lastpass.example) is an error.
+func ValidateBaseURL(u string) error {
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return fmt.Errorf("invalid %s %q: %w", envBaseURL, u, err)
+	}
+	if parsed.Scheme == "https" {
+		return nil
+	}
+	if isLoopbackHost(parsed.Hostname()) {
+		return nil
+	}
+	if os.Getenv(envAllowInsecure) == "1" {
+		slog.Warn("using an insecure (non-https) base URL; the master password, session token, and provhash are transmitted in cleartext",
+			"base_url", u, "override", envAllowInsecure)
+		return nil
+	}
+	return fmt.Errorf(
+		"refusing to use insecure base URL %q: it would send credentials in cleartext over %s; "+
+			"use an https:// URL, or set %s=1 to override (only for loopback proxying/debugging)",
+		u, parsed.Scheme, envAllowInsecure)
+}
+
+// isLoopbackHost reports whether host is a loopback name or address.
+func isLoopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
 }
 
 // SaveSession writes s atomically to session.json under the lpx config
@@ -125,6 +183,9 @@ func LoadSession() (*StoredSession, error) {
 		}
 		return nil, fmt.Errorf("read session file %s: %w", path, err)
 	}
+	// session.json holds the derived vault key and a live session cookie;
+	// warn if it is group/world-readable, same as enterprise.env.
+	warnLoosePerms(path, "vault session")
 	var s StoredSession
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("parse session file %s (run `lpx vault login` to recreate it): %w", path, err)
@@ -232,6 +293,9 @@ func Login(ctx context.Context, username, password, otp string, trust bool) (*St
 		return nil, nil, err
 	}
 	baseURL := BaseURL()
+	if err := ValidateBaseURL(baseURL); err != nil {
+		return nil, nil, err
+	}
 
 	opts := []lastpass.ClientOption{
 		lastpass.WithHTTPClient(httpClient),
@@ -299,12 +363,35 @@ func TranslateVaultError(err error) error {
 	return err
 }
 
+// warnLoosePerms logs a warning if the file at path is group- or
+// world-readable (any of the 0077 bits set). label names the file for the
+// message (e.g. "vault session", "enterprise credentials"). Skipped on
+// Windows, where Unix permission bits are not meaningful.
+func warnLoosePerms(path, label string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		slog.Warn(label+" file is readable by other users; run chmod 600",
+			"path", path, "mode", fmt.Sprintf("%04o", perm))
+	}
+}
+
 // VaultClient loads the persisted session and rebuilds a lastpass.Client from
 // it. It is the single entry point for every vault subcommand that talks to
 // the LastPass API.
 func VaultClient(ctx context.Context) (*lastpass.Client, *StoredSession, error) {
 	stored, err := LoadSession()
 	if err != nil {
+		return nil, nil, err
+	}
+	// Guard against a session.json that was persisted with an insecure base
+	// URL (e.g. created under an old build, or hand-edited).
+	if err := ValidateBaseURL(stored.BaseURL); err != nil {
 		return nil, nil, err
 	}
 	client, err := stored.Client(ctx)

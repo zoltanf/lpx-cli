@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zoltanf/lpx-cli/internal/enterprise"
 	"github.com/zoltanf/lpx-cli/internal/output"
 )
 
@@ -88,7 +89,7 @@ func runEnterpriseGroupsLs(cmd *cobra.Command) error {
 	}
 	groups, err := client.GetGroups(cmd.Context())
 	if err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 
 	rows := make([]enterpriseGroupRow, 0, len(groups))
@@ -110,7 +111,7 @@ func runEnterpriseGroupsShow(cmd *cobra.Command, name string) error {
 	}
 	groups, err := client.GetGroups(cmd.Context())
 	if err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 
 	names := make([]string, 0, len(groups))
@@ -155,7 +156,7 @@ func runEnterpriseGroupsChangeUser(cmd *cobra.Command, email, group string, add 
 		removeList = []string{group}
 	}
 	if err := client.SyncGroups(cmd.Context(), email, addList, removeList); err != nil {
-		return err
+		return enterprise.TranslateError(err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s %q.\n", past, email, prep, group)
 	return nil
