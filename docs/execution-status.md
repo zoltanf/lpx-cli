@@ -18,7 +18,7 @@ spec-compliance review and a code-quality review; commit per task.
 | T8 | Enterprise API client + credentials + `enterprise ping` | M5 | done (`8808d64`) |
 | T9 | Enterprise `users` + `groups` commands | M6 | done (`8fbbf09`) |
 | T10 | Distribution: installer, SMOKE.md, README, docs | M7 | done |
-| T11 | Final whole-branch code review + fixes | — | pending |
+| T11 | Final whole-branch code review + fixes | — | done (`6482786`) |
 
 Statuses: pending → in-progress → spec-review → quality-review → done.
 
@@ -44,5 +44,16 @@ account remains before tagging the first release.
 
 ## Live-test gate
 
-After T11 everything is unit/integration tested against mocks. Real-account smoke
-test (SMOKE.md) requires credentials from the human and runs last.
+All eleven tasks (M1–M7 + final review) are **done**. The whole branch passed a
+four-axis final review — architecture/consistency, security, test integrity, and a
+full gate run (build, vet, gofmt, `go test -race`, golangci-lint 0 issues, goreleaser
+build of all 5 targets) — with the surfaced hardening items fixed in `6482786`
+(TLS-downgrade guard on `LPX_BASE_URL`, session-file perms check on read, an
+enterprise error-translation seam mirroring the vault one, plus minor cleanups).
+
+Everything is exercised against mock LastPass endpoints (the M2/M3 tests genuinely
+AES-decrypt the `show_website.php` payload and assert exact wire bytes). The one
+remaining step is the **real-account smoke test** ([../SMOKE.md](../SMOKE.md)), which
+needs credentials from the human: a dedicated LastPass test account (with TOTP) and an
+enterprise `cid`/`provhash` against a non-production org. That is the live test to run
+together when ready.
