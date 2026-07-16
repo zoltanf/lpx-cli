@@ -4,6 +4,7 @@ package lastpass
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -366,12 +367,22 @@ func (c *Client) upsert(ctx context.Context, acct *Account) (result, error) {
 	}
 	// lpx patch: since the LastPass "privacy enhancement" (URL encryption,
 	// mandatory for accounts created after 2024-08, rolled out to all vaults
-	// by late 2025), the server rejects plaintext-hex URLs on upsert with
-	// "make sure the source vault has been enhanced for privacy". Upload the
-	// URL AES-encrypted like every other field.
-	urlEncrypted, err := encryptAESCBC(acct.URL, key)
-	if err != nil {
-		return response.Result, err
+	// by late 2025), the server rejects plaintext-hex real URLs on upsert
+	// with "make sure the source vault has been enhanced for privacy" — they
+	// must be uploaded AES-encrypted like every other field. The synthetic
+	// sentinel URLs are the exception and must stay hex-encoded plaintext:
+	// LastPass clients classify an item as a Secure Note by its stored URL
+	// being exactly "http://sn", so an encrypted sentinel makes the item
+	// render as a site (verified against the live web vault).
+	var urlField string
+	switch acct.URL {
+	case "http://sn", "http://group":
+		urlField = hex.EncodeToString([]byte(acct.URL))
+	default:
+		urlField, err = encryptAESCBC(acct.URL, key)
+		if err != nil {
+			return response.Result, err
+		}
 	}
 
 	data := url.Values{
@@ -380,7 +391,7 @@ func (c *Client) upsert(ctx context.Context, acct *Account) (result, error) {
 		"method":    []string{"cli"},
 		"pwprotect": []string{"off"},
 		"aid":       []string{acct.ID},
-		"url":       []string{urlEncrypted},
+		"url":       []string{urlField},
 		"name":      []string{nameEncrypted},
 		"grouping":  []string{groupEncrypted},
 		"username":  []string{userNameEncrypted},

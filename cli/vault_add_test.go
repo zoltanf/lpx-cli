@@ -12,6 +12,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -113,8 +114,10 @@ func registerShowWebsite(t *testing.T, mux *http.ServeMux, aid, msg string) *sho
 }
 
 // assertCommonAddForm checks the form fields that every create shares:
-// extjs=1, method=cli, pwprotect=off, aid=0, the session token, and the URL
-// AES-encrypted with key (post URL-encryption-migration wire format).
+// extjs=1, method=cli, pwprotect=off, aid=0, the session token, and the URL.
+// The Secure Note sentinel URL must be hex-encoded plaintext (the clients
+// classify notes by it); every real URL must be AES-encrypted with key (post
+// URL-encryption-migration wire format).
 func assertCommonAddForm(t *testing.T, form url.Values, plainURL string, key []byte) {
 	t.Helper()
 	for field, want := range map[string]string{
@@ -128,7 +131,11 @@ func assertCommonAddForm(t *testing.T, form url.Values, plainURL string, key []b
 			t.Errorf("form %s: got %q, want %q", field, got, want)
 		}
 	}
-	if got := decryptFormField(t, key, form.Get("url")); got != plainURL {
+	if plainURL == "http://sn" {
+		if got := form.Get("url"); got != hex.EncodeToString([]byte(plainURL)) {
+			t.Errorf("form url: got %q, want hex-encoded sentinel %q", got, plainURL)
+		}
+	} else if got := decryptFormField(t, key, form.Get("url")); got != plainURL {
 		t.Errorf("form url: got %q (decrypted), want %q", got, plainURL)
 	}
 }
