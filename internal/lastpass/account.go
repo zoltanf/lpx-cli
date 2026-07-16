@@ -258,9 +258,21 @@ func decryptAccount(encrypted *encryptedAccount, encryptionKey []byte) (*Account
 	if err != nil {
 		return nil, err
 	}
-	url, err := decodeHex(encrypted.url)
-	if err != nil {
-		return nil, err
+	// lpx patch: privacy-enhanced vaults store the URL AES-encrypted like any
+	// other field ('!'-prefixed); items written before the URL-encryption
+	// migration keep hex-encoded plaintext. Blobs can contain a mix.
+	var url string
+	if len(encrypted.url) > 0 && encrypted.url[0] == '!' {
+		url, err = decryptItem(encrypted.url, encryptionKey)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt account URL: %w", err)
+		}
+	} else {
+		urlBytes, err := decodeHex(encrypted.url)
+		if err != nil {
+			return nil, err
+		}
+		url = string(urlBytes)
 	}
 	group, err := decryptItem(encrypted.group, encryptionKey)
 	if err != nil {

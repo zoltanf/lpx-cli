@@ -12,7 +12,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -114,9 +113,9 @@ func registerShowWebsite(t *testing.T, mux *http.ServeMux, aid, msg string) *sho
 }
 
 // assertCommonAddForm checks the form fields that every create shares:
-// extjs=1, method=cli, pwprotect=off, aid=0, the session token, and the
-// hex-encoded plaintext URL.
-func assertCommonAddForm(t *testing.T, form url.Values, plainURL string) {
+// extjs=1, method=cli, pwprotect=off, aid=0, the session token, and the URL
+// AES-encrypted with key (post URL-encryption-migration wire format).
+func assertCommonAddForm(t *testing.T, form url.Values, plainURL string, key []byte) {
 	t.Helper()
 	for field, want := range map[string]string{
 		"extjs":     "1",
@@ -124,11 +123,13 @@ func assertCommonAddForm(t *testing.T, form url.Values, plainURL string) {
 		"pwprotect": "off",
 		"aid":       "0",
 		"token":     "TOKEN123",
-		"url":       hex.EncodeToString([]byte(plainURL)),
 	} {
 		if got := form.Get(field); got != want {
 			t.Errorf("form %s: got %q, want %q", field, got, want)
 		}
+	}
+	if got := decryptFormField(t, key, form.Get("url")); got != plainURL {
+		t.Errorf("form url: got %q (decrypted), want %q", got, plainURL)
 	}
 }
 
@@ -152,7 +153,7 @@ func TestVaultAddTypedNotePersonal(t *testing.T) {
 	}
 
 	form := rec.form(t)
-	assertCommonAddForm(t, form, "http://sn")
+	assertCommonAddForm(t, form, "http://sn", testEncryptionKey)
 	if form.Has("sharedfolderid") {
 		t.Errorf("sharedfolderid must not be set for a personal-vault item, got %q", form.Get("sharedfolderid"))
 	}
@@ -193,7 +194,7 @@ func TestVaultAddTypedNoteShared(t *testing.T) {
 	}
 
 	form := rec.form(t)
-	assertCommonAddForm(t, form, "http://sn")
+	assertCommonAddForm(t, form, "http://sn", testShareKey)
 	if got := form.Get("sharedfolderid"); got != "5001" {
 		t.Errorf("sharedfolderid: got %q, want 5001 (the Shared-IT id from the blob)", got)
 	}
@@ -222,7 +223,7 @@ func TestVaultAddGenericNoteShared(t *testing.T) {
 	}
 
 	form := rec.form(t)
-	assertCommonAddForm(t, form, "http://sn")
+	assertCommonAddForm(t, form, "http://sn", testShareKey)
 	if got := form.Get("sharedfolderid"); got != "5001" {
 		t.Errorf("sharedfolderid: got %q, want 5001", got)
 	}
@@ -246,7 +247,7 @@ func TestVaultAddFreeTextNote(t *testing.T) {
 	}
 
 	form := rec.form(t)
-	assertCommonAddForm(t, form, "http://sn")
+	assertCommonAddForm(t, form, "http://sn", testEncryptionKey)
 	// Pinned: no --type at all means a raw free-text body, no NoteType header.
 	if got := decryptFormField(t, testEncryptionKey, form.Get("extra")); got != "plain body\nline two" {
 		t.Errorf("extra body: got %q, want raw body without NoteType header", got)
@@ -274,7 +275,7 @@ func TestVaultAddPasswordItem(t *testing.T) {
 	}
 
 	form := rec.form(t)
-	assertCommonAddForm(t, form, "https://github.com/login")
+	assertCommonAddForm(t, form, "https://github.com/login", testEncryptionKey)
 	if got := decryptFormField(t, testEncryptionKey, form.Get("name")); got != "GitHub" {
 		t.Errorf("name: got %q", got)
 	}
@@ -586,7 +587,7 @@ func TestVaultAddSSHKeyMultilinePrivateKey(t *testing.T) {
 	}
 
 	form := rec.form(t)
-	assertCommonAddForm(t, form, "http://sn")
+	assertCommonAddForm(t, form, "http://sn", testEncryptionKey)
 	wantExtra := "NoteType:SSH Key\nLanguage:en-US\n" +
 		`Private Key:-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk=\n-----END OPENSSH PRIVATE KEY-----`
 	if got := decryptFormField(t, testEncryptionKey, form.Get("extra")); got != wantExtra {

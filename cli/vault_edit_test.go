@@ -8,7 +8,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"strings"
@@ -100,12 +99,15 @@ func TestVaultEditTypedNoteFieldRoundTrip(t *testing.T) {
 		"aid":    "3001",
 		"method": "cli",
 		"token":  "TOKEN123",
-		// Pinned: editing a Secure Note keeps the synthetic URL on the wire.
-		"url": hex.EncodeToString([]byte("http://sn")),
 	} {
 		if got := form.Get(field); got != want {
 			t.Errorf("form %s: got %q, want %q", field, got, want)
 		}
+	}
+	// Pinned: editing a Secure Note keeps the synthetic URL on the wire
+	// (AES-encrypted since the URL-encryption migration).
+	if got := decryptFormField(t, testEncryptionKey, form.Get("url")); got != "http://sn" {
+		t.Errorf("url: got %q (decrypted), want %q", got, "http://sn")
 	}
 	if form.Has("sharedfolderid") {
 		t.Errorf("sharedfolderid must not be set for a personal item, got %q", form.Get("sharedfolderid"))
@@ -195,8 +197,8 @@ func TestVaultEditUntypedNoteBody(t *testing.T) {
 	if got := decryptFormField(t, testEncryptionKey, form.Get("extra")); got != "new body" {
 		t.Errorf("extra body: got %q, want raw %q", got, "new body")
 	}
-	if got := form.Get("url"); got != hex.EncodeToString([]byte("http://sn")) {
-		t.Errorf("url: got %q, want hex-encoded http://sn", got)
+	if got := decryptFormField(t, testEncryptionKey, form.Get("url")); got != "http://sn" {
+		t.Errorf("url: got %q (decrypted), want http://sn", got)
 	}
 }
 
@@ -283,8 +285,8 @@ func TestVaultEditPasswordItemUsername(t *testing.T) {
 			t.Errorf("%s: got %q, want unchanged %q", field, got, want)
 		}
 	}
-	if got := form.Get("url"); got != hex.EncodeToString([]byte("https://github.com/login")) {
-		t.Errorf("url: got %q, want unchanged hex-encoded original", got)
+	if got := decryptFormField(t, testEncryptionKey, form.Get("url")); got != "https://github.com/login" {
+		t.Errorf("url: got %q (decrypted), want unchanged original", got)
 	}
 }
 

@@ -100,3 +100,44 @@ func TestDecryptPrivateKeyEmpty(t *testing.T) {
 		t.Fatal("expected nil key for empty input")
 	}
 }
+
+// TestDecryptAccountURLFormats pins the dual URL format in blobs after the
+// LastPass URL-encryption migration: migrated items carry an AES-encrypted
+// URL ('!'-prefixed), pre-migration items carry hex-encoded plaintext, and a
+// single blob can contain both.
+func TestDecryptAccountURLFormats(t *testing.T) {
+	key := testEncryptionKey(t)
+	enc := func(s string) []byte {
+		v, err := encryptAESCBC(s, key)
+		if err != nil {
+			t.Fatalf("encrypt %q: %v", s, err)
+		}
+		return []byte(v)
+	}
+
+	acct := &encryptedAccount{
+		id:       "42",
+		name:     enc("site"),
+		username: enc("user"),
+		password: enc("pw"),
+		url:      enc("https://example.com/login"),
+		group:    enc("grp"),
+		notes:    enc("notes"),
+	}
+	got, err := decryptAccount(acct, key)
+	if err != nil {
+		t.Fatalf("decryptAccount (encrypted URL): %v", err)
+	}
+	if got.URL != "https://example.com/login" {
+		t.Errorf("encrypted URL: got %q, want %q", got.URL, "https://example.com/login")
+	}
+
+	acct.url = []byte(hex.EncodeToString([]byte("http://sn")))
+	got, err = decryptAccount(acct, key)
+	if err != nil {
+		t.Fatalf("decryptAccount (hex URL): %v", err)
+	}
+	if got.URL != "http://sn" {
+		t.Errorf("hex URL: got %q, want %q", got.URL, "http://sn")
+	}
+}

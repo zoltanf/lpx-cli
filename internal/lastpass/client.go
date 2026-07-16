@@ -4,10 +4,10 @@ package lastpass
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -226,7 +226,8 @@ func (c *Client) Add(ctx context.Context, account *Account) error {
 		return err
 	}
 	if result.Msg != "accountadded" {
-		return errors.New("failed to add account")
+		// lpx patch: surface the server's actual reply instead of a blind error.
+		return fmt.Errorf("failed to add account: server replied msg=%q (expected \"accountadded\")", result.Msg)
 	}
 	account.ID = result.AccountID
 	return nil
@@ -244,7 +245,9 @@ func (c *Client) Update(ctx context.Context, account *Account) error {
 		return err
 	}
 	if result.Msg != "accountupdated" {
-		return fmt.Errorf("failed to update account (ID=%s)", account.ID)
+		// lpx patch: surface the server's actual reply instead of a blind error.
+		return fmt.Errorf("failed to update account (ID=%s): server replied msg=%q (expected \"accountupdated\")",
+			account.ID, result.Msg)
 	}
 	return nil
 }
@@ -361,6 +364,15 @@ func (c *Client) upsert(ctx context.Context, acct *Account) (result, error) {
 	if err != nil {
 		return response.Result, err
 	}
+	// lpx patch: since the LastPass "privacy enhancement" (URL encryption,
+	// mandatory for accounts created after 2024-08, rolled out to all vaults
+	// by late 2025), the server rejects plaintext-hex URLs on upsert with
+	// "make sure the source vault has been enhanced for privacy". Upload the
+	// URL AES-encrypted like every other field.
+	urlEncrypted, err := encryptAESCBC(acct.URL, key)
+	if err != nil {
+		return response.Result, err
+	}
 
 	data := url.Values{
 		"extjs":     []string{"1"},
@@ -368,7 +380,7 @@ func (c *Client) upsert(ctx context.Context, acct *Account) (result, error) {
 		"method":    []string{"cli"},
 		"pwprotect": []string{"off"},
 		"aid":       []string{acct.ID},
-		"url":       []string{hex.EncodeToString([]byte(acct.URL))},
+		"url":       []string{urlEncrypted},
 		"name":      []string{nameEncrypted},
 		"grouping":  []string{groupEncrypted},
 		"username":  []string{userNameEncrypted},
@@ -389,7 +401,17 @@ func (c *Client) upsert(ctx context.Context, acct *Account) (result, error) {
 		return response.Result, &AccountNotFoundError{acct.ID}
 	}
 
-	err = xml.NewDecoder(res.Body).Decode(&response)
+	// lpx patch: keep the raw body so an unexpected reply can be inspected
+	// with -v. The upsert response carries no secrets (all sensitive fields
+	// are encrypted client-side before upload; the reply echoes metadata).
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		return response.Result, err
+	}
+	err = xml.Unmarshal(body, &response)
+	if err != nil || response.Result.Msg == "" {
+		c.log(ctx, "unexpected upsert response (%d bytes): %.1000s\n", len(body), string(body))
+	}
 	return response.Result, err
 }
 

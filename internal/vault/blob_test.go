@@ -125,7 +125,7 @@ func TestParseShareListSharesAndCounts(t *testing.T) {
 		t.Fatalf("shares: got %d (%+v), want %d", len(infos), infos, len(want))
 	}
 	for i := range want {
-		if infos[i] != want[i] {
+		if !shareInfoEqual(infos[i], want[i]) {
 			t.Errorf("share %d:\n got %+v\nwant %+v", i, infos[i], want[i])
 		}
 	}
@@ -142,7 +142,7 @@ func TestParseShareListPending(t *testing.T) {
 		t.Fatalf("ParseShareList: %v", err)
 	}
 	want := ShareInfo{ID: "5009", Name: "", ReadOnly: true, Pending: true, Items: 1}
-	if len(infos) != 1 || infos[0] != want {
+	if len(infos) != 1 || !shareInfoEqual(infos[0], want) {
 		t.Fatalf("got %+v, want [%+v]", infos, want)
 	}
 }
@@ -371,7 +371,7 @@ func TestDecryptItemBase64ViaParseShareList(t *testing.T) {
 		t.Fatalf("got %d shares, want 1", len(infos))
 	}
 	want := ShareInfo{ID: "5042", Name: "Shared-B64Test", ReadOnly: false}
-	if infos[0] != want {
+	if !shareInfoEqual(infos[0], want) {
 		t.Errorf("got %+v, want %+v", infos[0], want)
 	}
 }
@@ -511,6 +511,58 @@ func TestBuildSharesSorts(t *testing.T) {
 	for i := range want {
 		if shares[i] != want[i] {
 			t.Errorf("share %d:\n got %+v\nwant %+v", i, shares[i], want[i])
+		}
+	}
+}
+
+// shareInfoEqual compares the exported fields of two ShareInfo values (the
+// unexported sharing key is deliberately excluded — it makes ShareInfo
+// non-comparable with ==).
+func shareInfoEqual(a, b ShareInfo) bool {
+	return a.ID == b.ID && a.Name == b.Name && a.ReadOnly == b.ReadOnly &&
+		a.Pending == b.Pending && a.Items == b.Items
+}
+
+// minimalAcctChunkEncURL is minimalAcctChunk with the URL AES-encrypted, the
+// on-wire form of items written after the LastPass URL-encryption migration.
+func minimalAcctChunkEncURL(t *testing.T, key []byte, id, name, url string) []byte {
+	t.Helper()
+	var p bytes.Buffer
+	p.Write(blobItem([]byte(id)))
+	p.Write(encryptedItem(t, key, name))
+	p.Write(blobItem(nil)) // group
+	p.Write(encryptedItem(t, key, url))
+	p.Write(blobItem(nil)) // notes
+	return blobChunk("ACCT", p.Bytes())
+}
+
+// TestParseShareListEncryptedURLs pins item counting for post-migration
+// items: an encrypted "http://group" placeholder is recognized (and skipped)
+// when the sharing key is available, and counted conservatively as a regular
+// item inside a pending share where no key exists to inspect it.
+func TestParseShareListEncryptedURLs(t *testing.T) {
+	var b bytes.Buffer
+	b.Write(sharChunk(t, testEncryptionKey, testShareKey, "5001", "Shared-IT", false))
+	b.Write(minimalAcctChunkEncURL(t, testShareKey, "2001", "wifi", "https://wifi.example.com"))
+	b.Write(minimalAcctChunkEncURL(t, testShareKey, "2002", "Sub", "http://group")) // placeholder: not counted
+	b.Write(sharChunk(t, testEncryptionKey, nil, "5009", "", true))
+	b.Write(minimalAcctChunkEncURL(t, testShareKey, "3001", "Sub", "http://group")) // no key: counted
+	b.Write(endm())
+
+	infos, err := ParseShareList(b.Bytes(), testEncryptionKey)
+	if err != nil {
+		t.Fatalf("ParseShareList: %v", err)
+	}
+	want := []ShareInfo{
+		{ID: "5001", Name: "Shared-IT", Items: 1},
+		{ID: "5009", ReadOnly: true, Pending: true, Items: 1},
+	}
+	if len(infos) != len(want) {
+		t.Fatalf("shares: got %d (%+v), want %d", len(infos), infos, len(want))
+	}
+	for i := range want {
+		if !shareInfoEqual(infos[i], want[i]) {
+			t.Errorf("share %d:\n got %+v\nwant %+v", i, infos[i], want[i])
 		}
 	}
 }

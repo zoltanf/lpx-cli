@@ -45,6 +45,10 @@ type ShareInfo struct {
 	// synthetic "http://group" folder-placeholder accounts that
 	// lastpass-go also filters out of Accounts().
 	Items int
+	// key is the unwrapped 32-byte sharing key (nil when Pending). Needed
+	// to recognize placeholder accounts whose URL is stored AES-encrypted
+	// (post URL-encryption-migration items).
+	key []byte
 }
 
 // errTruncated is returned when the blob ends mid-chunk or lacks the ENDM/OK
@@ -79,7 +83,7 @@ func ParseShareList(blob, encryptionKey []byte) ([]ShareInfo, error) {
 			if len(shares) == 0 {
 				continue // personal-vault account (they precede all SHAR chunks)
 			}
-			placeholder, err := isGroupPlaceholder(payload)
+			placeholder, err := isGroupPlaceholder(payload, shares[len(shares)-1].key)
 			if err != nil {
 				return nil, fmt.Errorf("parse ACCT chunk: %w", err)
 			}
@@ -184,25 +188,39 @@ func parseSharChunk(payload, encryptionKey []byte) (ShareInfo, error) {
 		return ShareInfo{}, fmt.Errorf("share %s: decrypt name: %w", info.ID, err)
 	}
 	info.Name = name
+	info.key = sharingKey
 	return info, nil
 }
 
 // isGroupPlaceholder reports whether an ACCT payload is one of the synthetic
 // folder-placeholder accounts LastPass stores with URL "http://group". The
-// URL is the fourth item and is hex-encoded plaintext (never AES-encrypted),
-// so this needs no key — it works even inside pending shares.
-func isGroupPlaceholder(payload []byte) (bool, error) {
+// URL is the fourth item. Items written before the URL-encryption migration
+// store it as hex-encoded plaintext (no key needed); migrated items store it
+// AES-encrypted with the sharing key. When the URL is encrypted and no key
+// is available (pending share), the account is conservatively counted as a
+// regular item.
+func isGroupPlaceholder(payload, shareKey []byte) (bool, error) {
 	r := bytes.NewReader(payload)
 	for i := 0; i < 3; i++ { // id, name, group
 		if _, err := readItem(r); err != nil {
 			return false, err
 		}
 	}
-	urlHex, err := readItem(r)
+	urlItem, err := readItem(r)
 	if err != nil {
 		return false, err
 	}
-	url, err := hex.DecodeString(string(urlHex))
+	if len(urlItem) > 0 && urlItem[0] == '!' {
+		if shareKey == nil {
+			return false, nil
+		}
+		url, err := decryptItem(urlItem, shareKey)
+		if err != nil {
+			return false, fmt.Errorf("decrypt account URL: %w", err)
+		}
+		return url == "http://group", nil
+	}
+	url, err := hex.DecodeString(string(urlItem))
 	if err != nil {
 		return false, fmt.Errorf("decode account URL: %w", err)
 	}
