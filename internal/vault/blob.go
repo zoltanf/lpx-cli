@@ -7,7 +7,7 @@
 // a chunk is [4-byte ASCII id][4-byte BE length][payload]; items inside
 // ACCT/SHAR payloads are [4-byte BE length][bytes]. The SHAR item order and
 // the key-unwrap logic replicate parseShare in account.go of
-// github.com/ansd/lastpass-go (MIT licensed, Copyright (c) David Ansari),
+// github.com/zoltanf/lpx-cli/internal/lastpass (MIT licensed, Copyright (c) David Ansari),
 // and the ciphertext-format detection replicates decryptItem in its
 // encoding.go.
 

@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"github.com/ansd/lastpass-go"
 	"github.com/spf13/cobra"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 
 	"github.com/zoltanf/lpx-cli/internal/auth"
 	"github.com/zoltanf/lpx-cli/internal/output"

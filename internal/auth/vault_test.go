@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ansd/lastpass-go"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 )
 
 func testSession(t *testing.T) *StoredSession {

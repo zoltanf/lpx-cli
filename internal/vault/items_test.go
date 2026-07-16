@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ansd/lastpass-go"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 )
 
 func TestFromAccountRegular(t *testing.T) {

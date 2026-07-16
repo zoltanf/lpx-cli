@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ansd/lastpass-go"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 
 	"github.com/zoltanf/lpx-cli/internal/config"
 )
@@ -209,6 +209,15 @@ func ClearSession() error {
 	return nil
 }
 
+// lpLogger adapts the lastpass.Logger interface (Printf) to slog. The library
+// logs request lines and login-flow traces through it; slog's level filter
+// means they only surface with `-v` (debug).
+type lpLogger struct{}
+
+func (lpLogger) Printf(format string, v ...any) {
+	slog.Debug("lastpass: " + strings.TrimRight(fmt.Sprintf(format, v...), "\n"))
+}
+
 // newJarClient returns an http.Client with a fresh cookie jar. lpx owns the
 // cookie jar (instead of letting lastpass-go create one internally) so that
 // the PHPSESSID auth cookie can be persisted and restored across runs.
@@ -272,6 +281,7 @@ func (s *StoredSession) Client(ctx context.Context) (*lastpass.Client, error) {
 		lastpass.WithHTTPClient(httpClient),
 		lastpass.WithBaseURL(s.BaseURL),
 		lastpass.WithConfigDir(configDir),
+		lastpass.WithLogger(lpLogger{}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("restore lastpass client: %w", err)
@@ -297,10 +307,14 @@ func Login(ctx context.Context, username, password, otp string, trust bool) (*St
 		return nil, nil, err
 	}
 
+	slog.Debug("vault login starting",
+		"username", username, "base_url", baseURL, "otp_provided", otp != "", "trust", trust)
+
 	opts := []lastpass.ClientOption{
 		lastpass.WithHTTPClient(httpClient),
 		lastpass.WithBaseURL(baseURL),
 		lastpass.WithConfigDir(configDir),
+		lastpass.WithLogger(lpLogger{}),
 	}
 	if otp != "" {
 		opts = append(opts, lastpass.WithOneTimePassword(otp))
@@ -336,6 +350,11 @@ func Login(ctx context.Context, username, password, otp string, trust bool) (*St
 	for _, c := range jar.Cookies(base) {
 		stored.Cookies = append(stored.Cookies, Cookie{Name: c.Name, Value: c.Value})
 	}
+
+	slog.Debug("vault login succeeded",
+		"iterations", session.PasswdIterations,
+		"private_key", session.OptPrivateKey != nil,
+		"cookies", len(stored.Cookies))
 
 	if err := SaveSession(stored); err != nil {
 		return nil, nil, fmt.Errorf("persist session: %w", err)

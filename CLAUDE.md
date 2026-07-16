@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current status: M1–M7 implemented (pre-release)
 
-All v1 milestones are implemented on `feature/m1-m7`: vault read (`login`/`status`/`logout`/`ls`/`show`), typed Secure Note + password-item write (`add`), `edit`/`rm`, shared-folder inspection (`shares ls`/`members`), the Enterprise API client (`ping`), and the full Enterprise `users`/`groups` surface — plus distribution (M7): `scripts/install.sh`, `scripts/release.sh`, a GoReleaser Homebrew-cask tap config, README, `SMOKE.md`, and `docs/configuration.md`. The command tree and package layout described below are final; no Cobra stubs remain. The remaining work is the final whole-branch review (T11) and a live-account smoke test (see [docs/execution-status.md](docs/execution-status.md)). `ansd/lastpass-go` is in go.mod alongside cobra and go-jmespath.
+All v1 milestones are implemented on `feature/m1-m7`: vault read (`login`/`status`/`logout`/`ls`/`show`), typed Secure Note + password-item write (`add`), `edit`/`rm`, shared-folder inspection (`shares ls`/`members`), the Enterprise API client (`ping`), and the full Enterprise `users`/`groups` surface — plus distribution (M7): `scripts/install.sh`, `scripts/release.sh`, a GoReleaser Homebrew-cask tap config, README, `SMOKE.md`, and `docs/configuration.md`. The command tree and package layout described below are final; no Cobra stubs remain. The remaining work is the final whole-branch review (T11) and a live-account smoke test (see [docs/execution-status.md](docs/execution-status.md)). The LastPass protocol library lives in-tree at `internal/lastpass/` — a patched copy of `ansd/lastpass-go` v0.4.0 (upstream is dormant and lacked the v2 `!`-prefixed private-key format, which broke login on newer accounts; see `decryptPrivateKey` in `internal/lastpass/encoding.go`).
 
 ## Commands
 
@@ -31,7 +31,8 @@ Integration tests (M2+) are build-tag-gated (`//go:build integration`) and requi
 
 - `cmd/lpx/main.go` — entry point only; wires `cli.Execute()`.
 - `cli/` — the Cobra command tree, one file per command (`vault_add.go`, `enterprise_users.go`, …). Commands parse flags and delegate to `internal/`; no business logic here. Global persistent flags (`-o`, `-q`, `--dry-run`, `-y`, `-v`) live in the `cli.GlobalFlags` singleton (`cli/root.go`) — subcommands read those fields rather than re-reading flags.
-- `internal/vault/` — wraps `ansd/lastpass-go`; `notes/` is the pure-logic core: `templates.go` (19 Secure Note templates), `serialize.go`/`parse.go` (the `extra`-body format, with the round-trip property `Parse(Serialize(t,f,n)) == (t,f,n)`).
+- `internal/lastpass/` — in-tree patched copy of `ansd/lastpass-go` v0.4.0 (Apache/MIT, LICENSE kept). Only deliberate divergences from upstream: the v2 private-key format fix, `io/ioutil` → `io`/`os`, and lint-driven error-string casing. Keep changes here minimal and marked with `lpx patch` comments.
+- `internal/vault/` — wraps `internal/lastpass`; `notes/` is the pure-logic core: `templates.go` (19 Secure Note templates), `serialize.go`/`parse.go` (the `extra`-body format, with the round-trip property `Parse(Serialize(t,f,n)) == (t,f,n)`).
 - `internal/enterprise/` — standalone HTTP client for `enterpriseapi.php` (JSON POST, `status: OK|FAIL` envelope).
 - `internal/auth/` — session persistence (`session.json`) and enterprise credential loading (`enterprise.env`), both under the config dir.
 - `internal/output/` — `-o table|json|yaml|csv` rendering (table on TTY, JSON when piped) and `-q` JMESPath filtering.

@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ansd/lastpass-go"
 	"github.com/spf13/cobra"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 	"golang.org/x/term"
 
 	"github.com/zoltanf/lpx-cli/internal/auth"

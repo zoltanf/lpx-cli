@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ansd/lastpass-go"
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 
 	"github.com/zoltanf/lpx-cli/internal/vault/notes"
 )

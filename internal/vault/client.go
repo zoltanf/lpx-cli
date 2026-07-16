@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ansd/lastpass-go"
+	"github.com/zoltanf/lpx-cli/internal/lastpass"
 
 	"github.com/zoltanf/lpx-cli/internal/vault/notes"
 )
