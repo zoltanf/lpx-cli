@@ -141,3 +141,42 @@ func TestDecryptAccountURLFormats(t *testing.T) {
 		t.Errorf("hex URL: got %q, want %q", got.URL, "http://sn")
 	}
 }
+
+// TestSharingKeyRSARoundTrip verifies the individual-share key wrapping:
+// encryptSharingKeyForRecipient (RSA-OAEP-SHA1 over the hex-encoded key) is
+// inverted by decryptSharingKey with the matching private key.
+func TestSharingKeyRSARoundTrip(t *testing.T) {
+	priv := testRSAKey(t)
+	sharingKey := make([]byte, 32)
+	for i := range sharingKey {
+		sharingKey[i] = byte(i * 7)
+	}
+	wrapped, err := encryptSharingKeyForRecipient(sharingKey, &priv.PublicKey)
+	if err != nil {
+		t.Fatalf("encrypt sharing key: %v", err)
+	}
+	got, err := decryptSharingKey(wrapped, priv)
+	if err != nil {
+		t.Fatalf("decrypt sharing key: %v", err)
+	}
+	if string(got) != string(sharingKey) {
+		t.Fatalf("sharing key round-trip mismatch:\n got %x\nwant %x", got, sharingKey)
+	}
+}
+
+// TestParsePubKeyHexRoundTrip verifies that a hex-encoded PKIX public key (the
+// getclientdata emailokpubkeyhex form) parses back to the original key.
+func TestParsePubKeyHexRoundTrip(t *testing.T) {
+	priv := testRSAKey(t)
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal PKIX: %v", err)
+	}
+	pub, err := parsePubKeyHex(hex.EncodeToString(der))
+	if err != nil {
+		t.Fatalf("parsePubKeyHex: %v", err)
+	}
+	if !pub.Equal(&priv.PublicKey) {
+		t.Fatal("parsed public key does not match original")
+	}
+}

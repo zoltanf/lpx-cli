@@ -136,6 +136,24 @@ Conventions below:
     `method=web`; a `method=cli` session (`LPX_LOGIN_METHOD=cli`) omits these
     items entirely, so a mismatch here points at the login method.
 
+12b. **Individual item sharing (needs a second account).** Send an item and
+    accept an incoming offer, verifying cross-account.
+    ```sh
+    # Send: share an item with a second account, then accept it there and
+    # confirm the name + body arrive intact (validates lpx's send crypto).
+    ./lpx vault share 'LPX-Smoke/Server Note Renamed' --with second.user@example.com
+
+    # Receive: have the second account share an item back (leave it pending).
+    ./lpx vault shares offers                 # lists it with decrypted name/body
+    ./lpx vault shares accept <id>            # materializes it; body+group intact
+    ./lpx vault shares reject <id>            # (on a different offer) declines it
+    ```
+    Expect: the recipient decrypts the sent item; `offers` shows pending offers
+    with their real names; `accept` adds the item (its body and group correct).
+    Known limitation: an accepted item's **name** lands blank (see
+    [docs/individual-sharing.md](docs/individual-sharing.md)); `offers` shows it
+    beforehand.
+
 ## F. Enterprise (DEDICATED TEST ACCOUNT ONLY)
 
 13. **Verify credentials.**

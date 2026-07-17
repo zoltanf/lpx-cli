@@ -1,12 +1,30 @@
 # Individual item sharing — captured protocol + implementation plan
 
-Status: **researched, not implemented.** This documents the wire protocol for
-both **sending** (share an item with a person) and **accepting** an incoming
-share offer, captured live from the LastPass web vault (2026-07-17) so the
-commands can be built without re-deriving them. Reading *already-accepted*
-offers works today because lpx logs in as `method=web` (see
-[configuration.md](configuration.md), `LPX_LOGIN_METHOD`); **pending** offers
-are not in the vault blob until accepted.
+Status: **implemented** (`vault share`, `vault shares offers`/`accept`/`reject`),
+live-validated cross-account on 2026-07-17. This documents the wire protocol
+for both **sending** and **accepting**, captured from the LastPass web vault.
+Reading *already-accepted* offers works because lpx logs in as `method=web`
+(see [configuration.md](configuration.md), `LPX_LOGIN_METHOD`); **pending**
+offers arrive in the vault blob under a `PNDG` chunk (below).
+
+## Implementation status & the one known limitation
+
+- **Send** (`vault share`): fully working, verified live — a real recipient
+  (the web vault) decrypted an item lpx shared, name and body intact.
+- **List offers** (`vault shares offers`): fully working — decrypts each
+  pending offer (name, group, body, sharer) from the `PNDG` chunk.
+- **Reject** (`vault shares reject`): implemented.
+- **Accept** (`vault shares accept`): materializes the item into the vault with
+  its **body and group** correct, and clears the offer. **Known limitation:**
+  the item **name is not persisted** — confirmed with `-v` that lpx transmits
+  the name (`name.len` non-zero) but `showacceptshare` stores it empty, while
+  `extra`/`grouping` persist. The web vault sets the name through a request its
+  service-worker/worker realm issues, whose body no available tool (page
+  `fetch`/XHR hooks, MCP network capture) can read; every parameter-level guess
+  (`newgroup` encrypted/plaintext/empty, adding `integrity_fingerprint`/`data`)
+  left the name blank or corrupted the group. The accepted item is intact
+  otherwise, and `vault shares offers` shows the name beforehand. Resolving it
+  needs capturing the web client's worker request body — a future task.
 
 ## Key discovery: an accepted item is re-encrypted into your own vault
 
@@ -104,6 +122,22 @@ email0aid0numaccts_usernames=…
 email0aid0numaccts_passwords=…
 ```
 (The `num*` counts cover attachments/history and are 0 for a plain note.)
+
+## Where pending offers live — the `PNDG` blob chunk
+
+A pending offer's encrypted content is **not** in `getReceivedShareInfo.php`
+(that returns metadata only: `{aid: {email, state, sharedate, date}}`, `state`
+0=pending/1=accepted) and **not** in the default cli `getaccts` fetch. It rides
+`getaccts.php` **only when the web include params are sent** (lpx uses a
+dedicated fetch: `includependingsharedfolders=1`, `includelinkedsharedfolders=1`,
+`shap=1`, `requestsrc=newvault`, …), under a `PNDG` chunk. Each record is a
+flat list of length-prefixed items (indices confirmed live, no-attachment case
+= 20 items): `0` aid, `2` hex(sharer email), `5` the sharing key
+RSA-OAEP-SHA1-encrypted with your public key (512 hex = raw 32 bytes, **not**
+hex-encoded first), `7` name, `8` grouping, `9` username, `10` password, `11`
+extra, `19` url (plaintext `http://sn` for the note sentinel). lpx RSA-unwraps
+the key with `OptPrivateKey` and AES-decrypts the fields — the whole read path
+is unit-tested (`TestParsePNDGRoundTrip`) and verified live.
 
 ## Accepting a share offer — endpoint `showacceptshare.php`
 

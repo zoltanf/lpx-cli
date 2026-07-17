@@ -80,6 +80,19 @@ commands; clears in ~1–2 min). Untested for lack of fixtures: `shares
 members` (account has no shared folder yet), and section F (enterprise) —
 deferred by decision, needs `cid`/`provhash` against a non-production org.
 
+## Individual item sharing (new feature, beyond original v1 scope)
+
+Added `vault share` and `vault shares offers`/`accept`/`reject`, reverse-
+engineered live from the web vault (protocol in
+[individual-sharing.md](individual-sharing.md)). **Send** is fully validated
+cross-account (a real recipient decrypted an lpx-shared item, name+body intact).
+**Offers** and **reject** work. **Accept** materializes the item with body and
+group correct but does not persist the item **name** — confirmed a server-side
+quirk of `showacceptshare` (lpx transmits the name; the server stores it empty),
+not fixable without capturing the web client's worker-realm request. The only
+new crypto is RSA-OAEP-SHA1 (sharing-key wrap/unwrap), unit-tested. This is a
+fast-follow feature and its accept-name gap should not block the v1 release.
+
 ## Live-test gate
 
 All eleven tasks (M1–M7 + final review) are **done**. The whole branch passed a
