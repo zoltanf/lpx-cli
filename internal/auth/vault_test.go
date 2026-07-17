@@ -291,6 +291,8 @@ func newFakeLastPass(t *testing.T) (*httptest.Server, *fakeLastPassState) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/login.php", func(w http.ResponseWriter, r *http.Request) {
 		state.loginCalls++
+		_ = r.ParseForm()
+		state.loginMethod = r.PostForm.Get("method")
 		http.SetCookie(w, &http.Cookie{Name: "PHPSESSID", Value: "sess-xyz", Path: "/"})
 		// The library decodes the root element's token/privatekeyenc
 		// attributes (see its client_test.go fixtures), so <ok> is the root.
@@ -317,9 +319,35 @@ func newFakeLastPass(t *testing.T) (*httptest.Server, *fakeLastPassState) {
 
 type fakeLastPassState struct {
 	loginCalls       int
+	loginMethod      string
 	loginCheckCalls  int
 	loginCheckCookie string
 	logoutCalls      int
+}
+
+// TestLoginMethodDefaultsToWeb pins that lpx logs in as method=web by default
+// (so getaccts.php includes individually-shared "share offer" items) and that
+// LPX_LOGIN_METHOD overrides it as an escape hatch.
+func TestLoginMethodDefaultsToWeb(t *testing.T) {
+	t.Run("default", func(t *testing.T) {
+		_, state := newFakeLastPass(t)
+		if _, _, err := Login(context.Background(), "user@example.com", "pw", "", false); err != nil {
+			t.Fatalf("Login: %v", err)
+		}
+		if state.loginMethod != "web" {
+			t.Errorf("login method: got %q, want %q", state.loginMethod, "web")
+		}
+	})
+	t.Run("override", func(t *testing.T) {
+		_, state := newFakeLastPass(t)
+		t.Setenv("LPX_LOGIN_METHOD", "cli")
+		if _, _, err := Login(context.Background(), "user@example.com", "pw", "", false); err != nil {
+			t.Fatalf("Login: %v", err)
+		}
+		if state.loginMethod != "cli" {
+			t.Errorf("login method with override: got %q, want %q", state.loginMethod, "cli")
+		}
+	})
 }
 
 func TestLoginFlow(t *testing.T) {

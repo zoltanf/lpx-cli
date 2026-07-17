@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"time"
 
@@ -51,13 +52,31 @@ type Session struct {
 func (c *Client) login(ctx context.Context, user string, passwd string, passwdIterations int) (*Session, error) {
 	loginHash, encKey := loginHashAndEncKey(user, passwd, passwdIterations)
 
+	// lpx patch (not in upstream ansd/lastpass-go): the login `method` tags the
+	// server-side session's client type, and getaccts.php gates content on it —
+	// a `method=cli` session omits items shared to the user individually
+	// ("share offers"), which the abandoned lpass shared. Logging in as
+	// `method=web` (what the browser extension / web vault use) makes those
+	// items appear in the blob as ordinary ACCT chunks under the synthetic
+	// "(Accepted Share Offers)" group, decryptable with the account key like
+	// any other item — no extra endpoint or crypto. Verified live: with cli the
+	// blob has no ACCT for the shared note, with web it does.
+	//
+	// LPX_LOGIN_METHOD overrides the default as an escape hatch (e.g. "cli") if
+	// the web classification ever causes trouble (session lifetime, device
+	// trust, security-dashboard noise).
+	method := os.Getenv("LPX_LOGIN_METHOD")
+	if method == "" {
+		method = "web"
+	}
 	form := url.Values{
-		"method":               []string{"cli"},
+		"method":               []string{method},
 		"xml":                  []string{"1"},
 		"username":             []string{user},
 		"hash":                 []string{loginHash},
 		"iterations":           []string{fmt.Sprint(passwdIterations)},
 		"includeprivatekeyenc": []string{"1"},
+		"outofbandsupported":   []string{"1"},
 	}
 	if c.trustID != "" {
 		form.Set("uuid", c.trustID)

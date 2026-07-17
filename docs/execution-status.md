@@ -64,6 +64,17 @@ bugs, each fixed + committed with regression tests:
    `http://sn` is how clients classify notes and must stay plaintext-hex on
    upsert — only real URLs get encrypted (`2f964cd`).
 
+4. **Individually-shared items were invisible** (`vault ls` empty after
+   accepting a person-to-person share): a `method=cli` login produces a
+   server-side session whose `getaccts.php` omits share-offer items — the same
+   limitation the abandoned lpass had. Isolated by capturing the web client's
+   `login.php` params (via the in-app browser + a redacting network hook): the
+   web vault logs in as `method=web`. lpx now defaults to `method=web`
+   (overridable via `LPX_LOGIN_METHOD`); the shared note then appears as an
+   ordinary ACCT under the synthetic `(Accepted Share Offers)` group and
+   decrypts with the account key — no new endpoint, parser, or crypto. Verified
+   live end-to-end (`vault ls`/`show`). This also covers smoke step 12a.
+
 Also observed: `getaccts.php` is rate-limited (429 after a rapid burst of
 commands; clears in ~1–2 min). Untested for lack of fixtures: `shares
 members` (account has no shared folder yet), and section F (enterprise) —

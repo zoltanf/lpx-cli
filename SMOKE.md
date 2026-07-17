@@ -124,6 +124,18 @@ Conventions below:
     Expect: `shares ls` lists each folder with id, read-only flag, item count;
     `members` lists users/groups with read-only vs read-write access.
 
+12a. **Individually-shared item (share offer).** Have a second account share a
+    single note/site with the test account, and accept it in the test account's
+    web vault (Sharing Center → accept). Then:
+    ```sh
+    ./lpx vault ls '(Accepted Share Offers)/**'
+    ./lpx vault show '(Accepted Share Offers)/<name>'
+    ```
+    Expect: the item lists under the synthetic `(Accepted Share Offers)` group
+    and `show` decrypts it. This works only because lpx logs in as
+    `method=web`; a `method=cli` session (`LPX_LOGIN_METHOD=cli`) omits these
+    items entirely, so a mismatch here points at the login method.
+
 ## F. Enterprise (DEDICATED TEST ACCOUNT ONLY)
 
 13. **Verify credentials.**
