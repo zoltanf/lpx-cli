@@ -1,11 +1,27 @@
 # Individual item sharing — captured protocol + implementation plan
 
 Status: **researched, not implemented.** This documents the wire protocol for
-sharing a single vault item with an individual person (the "share offer"
-flow), captured live from the LastPass web vault (2026-07-17) so `vault share`
-can be built without re-deriving it. The *receiving* side already works — lpx
-reads accepted share offers once it logs in as `method=web` (see
-[configuration.md](configuration.md), `LPX_LOGIN_METHOD`).
+both **sending** (share an item with a person) and **accepting** an incoming
+share offer, captured live from the LastPass web vault (2026-07-17) so the
+commands can be built without re-deriving them. Reading *already-accepted*
+offers works today because lpx logs in as `method=web` (see
+[configuration.md](configuration.md), `LPX_LOGIN_METHOD`); **pending** offers
+are not in the vault blob until accepted.
+
+## Key discovery: an accepted item is re-encrypted into your own vault
+
+A pending share is not stored in your vault. Its fields are encrypted with a
+per-share AES key that is itself RSA-encrypted with *your* public key.
+Accepting **decrypts the item with that sharing key, re-encrypts every field
+with your own vault key, and uploads it as an ordinary personal item** (via
+`showacceptshare.php cmd=acceptshare`). Only then does it appear in
+`getaccts.php` as a normal `ACCT`. This is why:
+
+- a `method=web` session still cannot see a *pending* offer (verified live) —
+  it is not yet in the blob; and
+- the accept produced no request visible to page/iframe `fetch`/XHR hooks — the
+  webclient routes it through a worker realm. The endpoint name was recovered
+  by grepping `background.bundle.js` instead.
 
 ## How it was captured
 
@@ -89,6 +105,41 @@ email0aid0numaccts_passwords=…
 ```
 (The `num*` counts cover attachments/history and are 0 for a plain note.)
 
+## Accepting a share offer — endpoint `showacceptshare.php`
+
+Recovered from `background.bundle.js` (the accept runs in a worker, so it is not
+capturable via page hooks). `cmd=acceptshare`; the item fields are
+**re-encrypted with the recipient's own vault key** (AES-256-CBC, `encryptAESCBC`):
+
+```
+cmd=acceptshare
+aid=<shared item account id>
+newgroup=<target folder, e.g. the "(Accepted Share Offers)" group or empty>
+msgtosharer=<optional>
+name        = ENC-cbc(own key)
+grouping    = ENC-cbc(own key)
+username    = ENC-cbc(own key)
+password    = ENC-cbc(own key)
+extra       = ENC-cbc(own key)
+url         = ENC-cbc(own key)   # or plaintext-hex for the note sentinel
+totp        = ENC-cbc(own key)
+attachkey   = ENC-cbc(own key)
+integrity_fingerprint, data      # misc
+lpversion, method, token
+```
+
+Related read endpoints: `getReceivedShareInfo.php` (pending incoming offers —
+carries each offer's `aid`, the sharing key RSA-encrypted with your public key,
+and the fields encrypted with that sharing key), `getSentShareInfo.php`,
+`getSharedFolderInfo.php`. `showacceptshare.php` also handles reject
+(`rejectshare=1`) and auto-accept settings (`autoacceptshares`).
+
+To accept, lpx must: (1) `getReceivedShareInfo.php` to list pending offers;
+(2) RSA-OAEP-**decrypt** the offer's sharing key with the account private key
+(`session.OptPrivateKey`, which lpx already recovers — including the v2 format);
+(3) AES-decrypt each field with that sharing key; (4) AES-**re-encrypt** each
+field with the session's own `EncryptionKey`; (5) POST `cmd=acceptshare`.
+
 ## What lpx already has vs. needs
 
 Already present in `internal/lastpass`:
@@ -98,32 +149,51 @@ Already present in `internal/lastpass`:
 - Item lookup by path/id (to resolve `aid` and read the plaintext fields to
   re-encrypt).
 
-Needs to be added:
-1. **`getclientdata` request + response parse** to obtain the recipient's RSA
-   public key (and detect "recipient has no key yet").
-2. **RSA public-key encryption of the sharing key.** Go's `crypto/rsa` covers
-   it; confirm the padding scheme against lastpass-cli `cipher.c`
-   (`cipher_rsa_encrypt` — LastPass uses **RSA-OAEP SHA-1**) so `sharekeyenchex`
-   matches what the server expects. This is the one primitive not yet in the
-   tree.
-3. **Fresh 32-byte sharing-key generation** (`crypto/rand`).
-4. **`cmd=share` request builder** assembling the 30 params above.
+Already reusable for **accepting**: `session.OptPrivateKey` (RSA private key,
+v2 format included) and `decryptItem` — lpx can unwrap the sharing key and read
+the offer entirely on its own.
+
+Needs to be added (RSA is the only new primitive — both directions):
+1. **RSA-OAEP-SHA-1** encrypt (send: `rsa.EncryptOAEP(sha1.New(), …)` over the
+   hex-encoded sharing key) and decrypt (accept: `rsa.DecryptOAEP`). Confirmed
+   against lastpass-cli `cipher.c` (`RSA_PKCS1_OAEP_PADDING`, OpenSSL default
+   SHA-1).
+2. **Fresh 32-byte sharing-key generation** (`crypto/rand`) — send only.
+3. **`showshare.php` client** — `cmd=getclientdata` (recipient pubkey) then
+   `cmd=share` (the 30 params above).
+4. **`getReceivedShareInfo.php` + `showacceptshare.php` client** — list pending
+   offers, then `cmd=acceptshare` with fields re-encrypted under the own key.
+
+Still to capture before coding (both are server *responses*, which route
+through the webclient worker and so were not in the request hooks):
+- **`getclientdata` response** — the recipient RSA public-key encoding.
+- **`getReceivedShareInfo.php` response** — the pending-offer record layout
+  (aid, RSA-wrapped sharing key, encrypted fields).
+Cleanest way to get both: a temporary lpx probe that calls the endpoints with
+the live session and dumps the (still-encrypted) structure — lpx already holds
+the session token and cookies, so no browser worker-hooking needed. Requires a
+live pending offer present for the getReceivedShareInfo shape.
 
 ## Proposed CLI surface
 
 ```
-lpx vault share <path-or-id> --with <email> [--read-only] [--can-reshare] [--message TEXT]
+lpx vault share  <path-or-id> --with <email> [--read-only] [--can-reshare] [--message TEXT]
+lpx vault shares offers                       # list pending incoming share offers
+lpx vault shares accept <offer>  [--into GROUP]
+lpx vault shares reject <offer>
 ```
-- `--read-only` → `giveshare=0` and read-only role; default read-write.
-- `--dry-run` prints what would be sent (recipient, permission, field count) —
-  consistent with the other mutations.
-- Multi-recipient / multi-item (`numemails>1`, `numaids>1`) is a natural later
-  extension; v1 can do one item → one recipient.
+- `share --read-only` → `giveshare=0` / read-only role; default read-write.
+- Both mutations honor `--dry-run` and the confirm prompt, like the others.
+- Multi-recipient / multi-item (`numemails>1`, `numaids>1`) is a later
+  extension; v1 does one item ↔ one recipient.
 
 ## Scope note
 
 This is a **new feature beyond the original v1 plan** (plan §12 listed sharing
-as out of scope). The receiving side shipped for free via `method=web`; the
-sending side is the ~1 primitive + 2 endpoints above. Decide whether it blocks
-the first release or lands as a fast-follow. The one real risk is the RSA
-padding detail — everything else is confirmed against the live capture.
+as out of scope), and it is a real chunk of work: two directions, RSA-OAEP both
+ways, four endpoints with request **and** response parsing, and cross-account
+live testing (a second account to verify a real recipient can decrypt what lpx
+sends, and that lpx can accept what another client shares). The individual
+primitives are understood and low-risk; the cost is breadth + live verification,
+not any single hard unknown. Reasonable to land as a fast-follow after the v1
+release rather than blocking it.
