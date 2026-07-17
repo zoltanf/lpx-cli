@@ -42,6 +42,33 @@ Enterprise users/groups surface (M6) are all implemented. Distribution (M7) adds
 `SMOKE.md`, and `docs/configuration.md`. Only the live smoke test against a real
 account remains before tagging the first release.
 
+## Live smoke test (2026-07-16)
+
+Run against a dedicated fresh account (`zoltan.fekete.2@marktguru.com`) per
+[SMOKE.md](../SMOKE.md). **Vault sections A–D + G all pass**, including the
+core-hypothesis check: the typed Server note renders as a real typed Secure
+Note in the web vault (verified by screenshot), the generic note and the
+password item render correctly too. The test flushed out three live-protocol
+bugs, each fixed + committed with regression tests:
+
+1. **Login failed on newer accounts** (`encoding/hex: invalid byte: U+0021`):
+   LastPass serves the account RSA private key in a v2 format
+   (`!base64(iv)|base64(ct)`) that upstream `ansd/lastpass-go` v0.4.0 cannot
+   parse. Fixed by carrying the library in-tree (`internal/lastpass/`) with a
+   patched `decryptPrivateKey` (`e7bcd00`).
+2. **Password-item writes rejected** ("make sure the source vault has been
+   enhanced for privacy"): since the LastPass URL-encryption migration, real
+   URLs must be uploaded AES-encrypted, and blobs can contain a mix of
+   encrypted and legacy hex URLs on read (`61f2409`).
+3. **Typed notes degraded to sites on edit**: the Secure Note sentinel URL
+   `http://sn` is how clients classify notes and must stay plaintext-hex on
+   upsert — only real URLs get encrypted (`2f964cd`).
+
+Also observed: `getaccts.php` is rate-limited (429 after a rapid burst of
+commands; clears in ~1–2 min). Untested for lack of fixtures: `shares
+members` (account has no shared folder yet), and section F (enterprise) —
+deferred by decision, needs `cid`/`provhash` against a non-production org.
+
 ## Live-test gate
 
 All eleven tasks (M1–M7 + final review) are **done**. The whole branch passed a
