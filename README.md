@@ -3,13 +3,13 @@
 [![CI](https://github.com/zoltanf/lpx-cli/actions/workflows/ci.yaml/badge.svg)](https://github.com/zoltanf/lpx-cli/actions/workflows/ci.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A Go CLI replacing the abandoned [`lastpass-cli`](https://github.com/lastpass/lastpass-cli) (`lpass`). Handles vault operations (login, list, show, add typed Secure Notes, edit, delete) and LastPass Enterprise admin operations (users, groups).
+A Go CLI replacing the abandoned [`lastpass-cli`](https://github.com/lastpass/lastpass-cli) (`lpass`). Handles vault operations (login, list, show, add typed Secure Notes, edit, delete, and share items with other users) and LastPass Enterprise admin operations (users, groups).
 
 The original `lpass` upstream is dormant, can't reliably create typed Secure Notes, and has no Enterprise API support. `lpx` builds on [`ansd/lastpass-go`](https://github.com/ansd/lastpass-go) and fills those gaps.
 
 ## Status
 
-**All v1 milestones (M1–M7) implemented; pre-release.** Vault read/write/edit/delete, shared-folder inspection, and the full Enterprise users/groups surface are in place and unit/integration-tested. A live manual smoke test against a real account ([SMOKE.md](SMOKE.md)) is the remaining gate before the first tagged release. The full project plan lives in [`docs/project-plan.md`](docs/project-plan.md).
+**All v1 milestones (M1–M7) implemented; pre-release.** Vault read/write/edit/delete, shared-folder inspection, individual item sharing (send/accept/reject offers — see [docs/individual-sharing.md](docs/individual-sharing.md)), and the full Enterprise users/groups surface are in place and unit/integration-tested. A live manual smoke test against a real account ([SMOKE.md](SMOKE.md)) is the remaining gate before the first tagged release. The full project plan lives in [`docs/project-plan.md`](docs/project-plan.md).
 
 ## Install
 
@@ -141,6 +141,10 @@ Global flags (valid on every command): `-o/--output`, `-q/--query`, `--dry-run`,
 | `lpx vault rm <id\|name\|path>` | Delete one item (alias `delete`) | (`-y`, `--dry-run`) |
 | `lpx vault shares ls` | List accessible shared folders | — |
 | `lpx vault shares members <folder>` | List a folder's members + access | — |
+| `lpx vault share <id\|name\|path>` | Share one item with another LastPass user | `--with` (required), `--allow-reshare`, `--message` |
+| `lpx vault shares offers` | List pending incoming share offers | — |
+| `lpx vault shares accept <offer>` | Accept an offer (materializes the item) | `--into <folder>` |
+| `lpx vault shares reject <offer>` | Decline an offer | (`-y`, `--dry-run`) |
 | `lpx enterprise ping` | Validate credentials by counting users | — |
 | `lpx enterprise users ls` | List org users | `--filter` |
 | `lpx enterprise users show <email>` | Show one user | — |

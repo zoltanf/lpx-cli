@@ -145,14 +145,18 @@ Conventions below:
 
     # Receive: have the second account share an item back (leave it pending).
     ./lpx vault shares offers                 # lists it with decrypted name/body
-    ./lpx vault shares accept <id>            # materializes it; body+group intact
+    ./lpx vault shares accept <id>            # materializes it (3-call flow)
+    ./lpx vault shares offers                 # the accepted offer is now gone
+    ./lpx vault ls                            # the item appears, name populated
     ./lpx vault shares reject <id>            # (on a different offer) declines it
     ```
     Expect: the recipient decrypts the sent item; `offers` shows pending offers
-    with their real names; `accept` adds the item (its body and group correct).
-    Known limitation: an accepted item's **name** lands blank (see
-    [docs/individual-sharing.md](docs/individual-sharing.md)); `offers` shows it
-    beforehand.
+    with their real names; `accept` adds the item with its **name, body, group,
+    and username all correct** and clears the offer (the second `offers` no
+    longer lists it), leaving no stray/blank duplicate in `vault ls`. Accept is a
+    three-call sequence — create the named item, mark the offer accepted, delete
+    the read-only placeholder the mark step leaves behind — all handled
+    internally; see [docs/individual-sharing.md](docs/individual-sharing.md).
 
 ## F. Enterprise (DEDICATED TEST ACCOUNT ONLY)
 
