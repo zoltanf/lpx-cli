@@ -87,14 +87,18 @@ engineered live from the web vault (protocol in
 [individual-sharing.md](individual-sharing.md)). **Send** is fully validated
 cross-account (a real recipient decrypted an lpx-shared item, name+body intact).
 **Offers** and **reject** work. **Accept** now materializes the item with its
-**name, body, and group** all correct: it was rerouted off the legacy
-`showacceptshare.php` (which drops the name on the current server) onto an
-ordinary account upsert (`show_website.php`) carrying `sharedfromaid` +
-`individualshare=1` — exactly how the current web vault accepts individual
-shares (recovered by decompiling extension 4.154's bundles). Wire contract
-covered by `TestAcceptShareUpsertContract`; **still needs one live cross-account
-confirmation** that the upsert clears the pending offer server-side. The only
-new crypto is RSA-OAEP-SHA1 (sharing-key wrap/unwrap), unit-tested.
+**name, body, group, and username** all correct and clears the pending offer —
+validated live cross-account on 2026-07-18. It is a three-call sequence
+(`show_website.php` upsert with `sharedfromaid`+`individualshare` to create the
+named item; `showacceptshare.php cmd=acceptshare` to mark the offer accepted;
+`show_website.php` delete to remove the read-only placeholder the mark step
+leaves behind) — no single legacy endpoint does the whole job on the current
+server, established with `getReceivedShareInfo.php` state probes. Two robustness
+bugs surfaced live and were fixed: `pkcs7Unpad` panicked on a wrong-key/corrupt
+field (now errors), and one undecryptable item aborted the entire `vault ls`
+(now skips-and-warns). The only new crypto is RSA-OAEP-SHA1 (sharing-key
+wrap/unwrap), unit-tested. Future simplification: the web vault's single
+`lastpass/api.php` accept call (envelope not yet reconstructed).
 
 ## Live-test gate
 

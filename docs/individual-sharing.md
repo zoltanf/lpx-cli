@@ -17,46 +17,59 @@ offers arrive in the vault blob under a `PNDG` chunk (below).
 - **Accept** (`vault shares accept`): materializes the item into the vault with
   its **name, body, and group** all correct, and clears the offer.
 
-### How accept works, and why it no longer drops the name
+### How accept works — the three-call sequence
 
-An earlier implementation posted to the legacy `showacceptshare.php`
-(`cmd=acceptshare`) endpoint, which persisted the body and group but stored the
-item **name** empty (lpx transmitted the name — `-v` showed `name.len` non-zero
-— but the current server ignores it there). The fix was to stop using that
-endpoint entirely.
+Accept is genuinely subtle: **no single legacy endpoint does the whole job on
+the current server.** This was established with live `getReceivedShareInfo.php`
+probes (which report each offer's authoritative `state`: `0` pending, `1`
+accepted) against a real cross-account offer. Two endpoints each do half:
 
-The current LastPass web vault (extension 4.154+) does **not** use
-`showacceptshare.php` at all — the string appears nowhere in its bundles.
-Instead it accepts an individual item share by **saving the item as an ordinary
-new personal record through the normal account-upsert path**, tagged with two
-extra parameters:
+| Call | Item name | Marks offer accepted | Side effect |
+|------|-----------|----------------------|-------------|
+| `show_website.php` upsert + `sharedfromaid` + `individualshare=1` | ✅ correct, editable item | ❌ offer stays `state=0` | none |
+| `showacceptshare.php cmd=acceptshare` (aid + token only) | — | ✅ `state=1`, drops from `PNDG` | creates a **read-only** placeholder item at the offer's aid: empty name, and for a login item a URL encrypted under a key we don't hold (won't decrypt) |
 
-- `sharedfromaid` = the offer's account id (the record's `individualShareSource`)
-- `individualshare` = `1`
+So `AcceptShare` (in `internal/lastpass/sharing.go`) does three POSTs, all
+verified live:
 
-This was recovered by decompiling `background-redux-new.js` and
-`227.core-frontend.js`: the ACCT field enum lists `sharedfromaid` (index 6) and
-`individualshare` (index 28) as first-class fields of a normal account, and the
-save builders emit `encname`/`extra`/`encgroup` plus those pointers. The server
-materializes the personal item and clears the pending offer.
+1. **`show_website.php` upsert** of a new personal item (`aid=0`) with the
+   offer's decrypted fields re-encrypted under the account's own vault key, plus
+   `sharedfromaid=<offer aid>` and `individualshare=1`. This reuses the same
+   upsert `add`/`edit` use — which already sets the name correctly — via the
+   `shareSourceAID` field on `Account`. Produces the real, owner-editable item.
+2. **`showacceptshare.php cmd=acceptshare`** (aid + token, no field data) to flip
+   the offer to accepted and clear it from the pending list.
+3. **`show_website.php` delete** of the read-only placeholder that step 2 leaves
+   at the offer's aid (`deleteByID`). Deleting it does **not** revert the
+   acceptance (confirmed live: the offer stays gone), so only the good item
+   from step 1 remains. Best-effort — a failure here only strands a name-less,
+   non-decrypting item, which vault reads now skip gracefully (see the
+   `pkcs7Unpad`/`ParseEncryptedAccounts` hardening).
 
-lpx now mirrors this: `AcceptShare` (in `internal/lastpass/sharing.go`) decrypts
-the offer, builds an `Account` from it, and calls the same `upsert`
-(`show_website.php`) path used by `add`/`edit` — which already sets the name
-correctly — with `sharedfromaid`/`individualshare` appended (see the
-`shareSourceAID` field on `Account` and the upsert form in
-`internal/lastpass/client.go`). The accepted item is created as a fully
-writable personal item, so the old read-only follow-up-update concern no longer
-applies. Wire contract covered by `TestAcceptShareUpsertContract`.
+Ruled out along the way: `aid=<offer aid>` on the upsert (server rejects — "can
+only be edited by its owner"); `saveall=1` on the upsert (does not clear the
+offer); and editing the step-2 placeholder in place (it is read-only).
+
+The modern web vault (extension 4.154+) collapses all of this into one
+`lastpass/api.php` call — the ACCT field enum there lists `sharedfromaid`
+(index 6) and `individualshare` (index 28) as first-class account fields, and
+the save builders emit `encname`/`extra`/`encgroup` plus those pointers. Its
+handler both creates the named item and marks the offer accepted. Replicating
+that single call would remove step 3, but the exact `api.php` request envelope
+could not be reconstructed from the minified source (a bare replay returned an
+empty body). The three-call sequence reaches the same end state using only
+endpoints lpx already speaks. A reference copy of the decompiled extension
+bundles is kept (uncommitted) under `reference/lastpass-extension/` for future
+protocol work.
 
 ## Key discovery: an accepted item is re-encrypted into your own vault
 
 A pending share is not stored in your vault. Its fields are encrypted with a
 per-share AES key that is itself RSA-encrypted with *your* public key.
 Accepting **decrypts the item with that sharing key, re-encrypts every field
-with your own vault key, and uploads it as an ordinary personal item** (via
-`showacceptshare.php cmd=acceptshare`). Only then does it appear in
-`getaccts.php` as a normal `ACCT`. This is why:
+with your own vault key, and uploads it as an ordinary personal item** (via the
+`show_website.php` upsert, step 1 of the three-call sequence above). Only then
+does it appear in `getaccts.php` as a normal `ACCT`. This is why:
 
 - a `method=web` session still cannot see a *pending* offer (verified live) —
   it is not yet in the blob; and

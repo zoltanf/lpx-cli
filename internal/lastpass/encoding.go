@@ -282,7 +282,11 @@ func decryptAES256CBC(iv, in, encryptionKey []byte) (string, error) {
 	dec := cipher.NewCBCDecrypter(block, iv)
 	out := make([]byte, lenIn)
 	dec.CryptBlocks(out, in)
-	return string(pkcs7Unpad(out)), nil
+	unpadded, err := pkcs7Unpad(out)
+	if err != nil {
+		return "", err
+	}
+	return string(unpadded), nil
 }
 
 func decryptAES256ECB(in, encryptionKey []byte) (string, error) {
@@ -293,7 +297,11 @@ func decryptAES256ECB(in, encryptionKey []byte) (string, error) {
 	dec := ecb.NewECBDecrypter(block)
 	out := make([]byte, len(in))
 	dec.CryptBlocks(out, in)
-	return string(pkcs7Unpad(out)), nil
+	unpadded, err := pkcs7Unpad(out)
+	if err != nil {
+		return "", err
+	}
+	return string(unpadded), nil
 }
 
 func encodeBase64(b []byte) []byte {
@@ -326,8 +334,19 @@ func pkcs7Pad(data []byte, blockSize int) []byte {
 	return append(data, padtext...)
 }
 
-func pkcs7Unpad(data []byte) []byte {
+// pkcs7Unpad removes PKCS#7 padding. It validates the padding length rather
+// than trusting the last byte: a corrupt ciphertext or a decrypt under the
+// wrong key yields an arbitrary final byte, and blindly slicing on it panics
+// (negative or out-of-range bound). Returns an error instead so callers can
+// skip the bad field rather than crash the whole vault read.
+func pkcs7Unpad(data []byte) ([]byte, error) {
 	size := len(data)
+	if size == 0 {
+		return nil, errors.New("cannot unpad empty data")
+	}
 	unpadding := int(data[size-1])
-	return data[:(size - unpadding)]
+	if unpadding == 0 || unpadding > size {
+		return nil, fmt.Errorf("invalid PKCS#7 padding: length %d for %d-byte block (likely wrong key or corrupt data)", unpadding, size)
+	}
+	return data[:(size - unpadding)], nil
 }

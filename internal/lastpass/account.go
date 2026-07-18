@@ -148,7 +148,14 @@ func (c *Client) ParseEncryptedAccounts(r io.Reader) ([]*Account, error) {
 			}
 			acct, err := decryptAccount(encryptedAccount, key)
 			if err != nil {
-				return nil, err
+				// A single item that won't decrypt (corrupt ciphertext, or a
+				// field encrypted under a key we don't hold — e.g. a
+				// half-materialized individual share) must not blind the whole
+				// vault read. Skip it with a warning and continue.
+				if c.logger != nil {
+					c.logger.Printf("skipping undecryptable account id=%s: %v\n", encryptedAccount.id, err)
+				}
+				continue
 			}
 			if acct.URL == "http://group" {
 				// ignore "group" accounts since they are made up by LastPass and have no credentials

@@ -185,10 +185,6 @@ func runVaultSharesAccept(cmd *cobra.Command, idOrName string) error {
 		return auth.TranslateVaultError(err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Accepted %q (id %s) from %s.\n", offer.Name, offer.AID, offer.SharerEmail)
-	// The item's body and group persist, but LastPass does not store the item
-	// name via the CLI accept path (see docs/individual-sharing.md), so the
-	// vault entry lands with an empty name. Flag it so the user isn't surprised.
-	fmt.Fprintf(cmd.ErrOrStderr(), "note: the accepted item's name may appear blank in your vault; its contents are intact.\n")
 	return nil
 }
 

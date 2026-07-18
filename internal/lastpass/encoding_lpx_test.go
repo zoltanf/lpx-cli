@@ -180,3 +180,29 @@ func TestParsePubKeyHexRoundTrip(t *testing.T) {
 		t.Fatal("parsed public key does not match original")
 	}
 }
+
+// TestPKCS7UnpadInvalid verifies that pkcs7Unpad rejects padding that would
+// otherwise index out of range — a corrupt ciphertext or a decrypt under the
+// wrong key yields an arbitrary final byte, which historically panicked with a
+// negative slice bound (see the live individual-share accept that surfaced it).
+func TestPKCS7UnpadInvalid(t *testing.T) {
+	cases := map[string][]byte{
+		"empty":             {},
+		"padding-too-large": {0x01, 0x02, 0xff}, // last byte 255 > len 3
+		"zero-padding":      {0x01, 0x02, 0x00}, // 0 is never valid PKCS#7
+	}
+	for name, in := range cases {
+		if _, err := pkcs7Unpad(in); err == nil {
+			t.Errorf("%s: expected error, got nil", name)
+		}
+	}
+	// A valid block still round-trips.
+	padded := pkcs7Pad([]byte("hi"), 16)
+	out, err := pkcs7Unpad(padded)
+	if err != nil {
+		t.Fatalf("valid unpad: %v", err)
+	}
+	if string(out) != "hi" {
+		t.Errorf("round-trip: got %q, want %q", out, "hi")
+	}
+}

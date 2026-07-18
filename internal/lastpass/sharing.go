@@ -402,18 +402,28 @@ func isPrintableURL(b []byte) bool {
 	return true
 }
 
-// AcceptShare accepts the pending offer for aid. The offer's decrypted fields
-// are saved as an ordinary new personal item via the normal upsert
-// (show_website.php), tagged with sharedfromaid=<offer aid> and
-// individualshare=1 so the server links it to the offer and clears the pending
-// share. group overrides the destination folder (empty keeps the item's shared
-// group).
+// AcceptShare accepts the pending offer for aid. Accepting is three POSTs, all
+// verified live against the current server (see docs/individual-sharing.md):
 //
-// This replaces the legacy showacceptshare.php/cmd=acceptshare path, which the
-// current LastPass server no longer persists the item NAME through. The web
-// vault (extension 4.154+) accepts individual shares exactly this way — as a
-// normal account save carrying the sharedfromaid pointer — verified by
-// decompiling background-redux-new.js. See docs/individual-sharing.md.
+//  1. show_website.php upsert of a new personal item (aid=0) carrying the
+//     offer's decrypted fields plus sharedfromaid=<offer aid> and
+//     individualshare=1. This creates an ordinary, owner-editable item with the
+//     name/body/group/username all set correctly — but leaves the offer pending
+//     (the server does not mark it accepted through this endpoint).
+//  2. showacceptshare.php cmd=acceptshare with only aid+token. This flips the
+//     offer to the accepted state and drops it from the pending list, but as a
+//     side effect materializes a second, read-only placeholder item at the
+//     offer's aid whose name is empty (and, for a login item, whose URL is
+//     encrypted under a key we do not hold, so it will not even decrypt).
+//  3. show_website.php delete of that placeholder (aid=<offer aid>). Deleting it
+//     does not revert the acceptance — the offer stays cleared — and leaves only
+//     the good item from step 1.
+//
+// The modern web vault does all of this in a single lastpass/api.php call, but
+// that endpoint's exact request envelope could not be reconstructed from the
+// minified extension source; this three-call sequence reaches the same end
+// state using only endpoints lpx already speaks. group overrides the
+// destination folder (empty keeps the item's shared group).
 func (c *Client) AcceptShare(ctx context.Context, aid, group string) error {
 	pending, err := c.ListPendingShares(ctx)
 	if err != nil {
@@ -434,6 +444,8 @@ func (c *Client) AcceptShare(ctx context.Context, aid, group string) error {
 	if grp == "" {
 		grp = ps.Group
 	}
+
+	// Step 1: create the named personal item via the normal upsert.
 	acct := &Account{
 		ID:             "0", // new personal item; the server mints its aid
 		Name:           ps.Name,
@@ -444,20 +456,69 @@ func (c *Client) AcceptShare(ctx context.Context, aid, group string) error {
 		Notes:          ps.Notes,
 		shareSourceAID: aid,
 	}
-
-	c.log(ctx, "accept aid=%s name.len=%d group=%q via upsert(sharedfromaid)\n", aid, len(ps.Name), grp)
+	c.log(ctx, "accept step1: upsert offer=%s name.len=%d group=%q\n", aid, len(ps.Name), grp)
 	result, err := c.upsert(ctx, acct)
+	if err != nil {
+		return fmt.Errorf("accept share: create item: %w", err)
+	}
+	// A share acceptance is a create, so the server replies "accountadded";
+	// tolerate other non-empty success codes defensively.
+	if result.Msg != "accountadded" && result.Msg != "accountupdated" && result.Msg != "" {
+		return fmt.Errorf("accept share failed creating item: server replied msg=%q", result.Msg)
+	}
+
+	// Step 2: mark the offer accepted. This also creates a read-only placeholder
+	// item at the offer's aid, deleted in step 3.
+	c.log(ctx, "accept step2: mark offer=%s accepted\n", aid)
+	res, err := c.postForm(ctx, "/showacceptshare.php", url.Values{
+		"cmd":       {"acceptshare"},
+		"aid":       {aid},
+		"method":    {"cli"},
+		"lpversion": {"4.0.0"},
+		"token":     {c.session.Token},
+	})
+	if err != nil {
+		return fmt.Errorf("accept share: mark accepted: %w", err)
+	}
+	ackErr := parseShareAck(res.Body, "accept share")
+	res.Body.Close()
+	if ackErr != nil {
+		return ackErr
+	}
+
+	// Step 3: delete the read-only placeholder at the offer's aid. Best-effort:
+	// the accept has already succeeded, so a failure here only leaves a stray
+	// (name-less, non-decrypting) item, which vault reads now skip gracefully.
+	c.log(ctx, "accept step3: delete placeholder aid=%s\n", aid)
+	if err := c.deleteByID(ctx, aid); err != nil {
+		c.log(ctx, "accept: placeholder cleanup failed for aid=%s: %v\n", aid, err)
+	}
+	return nil
+}
+
+// deleteByID deletes a personal account by id via show_website.php, without the
+// share-folder resolution Delete performs. Used to remove the placeholder an
+// individual-share acceptance leaves behind.
+func (c *Client) deleteByID(ctx context.Context, aid string) error {
+	res, err := c.postForm(ctx, EndpointShowWebsite, url.Values{
+		"extjs":  {"1"},
+		"delete": {"1"},
+		"aid":    {aid},
+		"token":  {c.session.Token},
+		"method": {"cli"},
+	})
 	if err != nil {
 		return err
 	}
-	// A share acceptance is a create, so the server replies "accountadded";
-	// accept any non-empty success message defensively in case the accept path
-	// returns its own code.
-	if result.Msg != "accountadded" && result.Msg != "accountupdated" && result.Msg != "" {
-		return fmt.Errorf("accept share failed: server replied msg=%q", result.Msg)
+	defer res.Body.Close()
+	var response struct {
+		Result result `xml:"result"`
 	}
-	if result.AccountID != "" {
-		ps.AID = result.AccountID
+	if err := xml.NewDecoder(res.Body).Decode(&response); err != nil {
+		return fmt.Errorf("decode delete response: %w", err)
+	}
+	if response.Result.Msg != "accountdeleted" {
+		return fmt.Errorf("unexpected delete reply msg=%q", response.Result.Msg)
 	}
 	return nil
 }
