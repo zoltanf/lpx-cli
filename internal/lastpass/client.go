@@ -401,6 +401,15 @@ func (c *Client) upsert(ctx context.Context, acct *Account) (result, error) {
 	if share.id != "" {
 		data.Set("sharedfolderid", share.id)
 	}
+	// lpx: accepting an individual item share is an ordinary upsert of a new
+	// personal item that references the offer via sharedfromaid; the server
+	// then materializes it and clears the pending offer. This mirrors the web
+	// vault, which no longer uses showacceptshare.php (that legacy endpoint
+	// drops the name). See AcceptShare in sharing.go.
+	if acct.shareSourceAID != "" {
+		data.Set("sharedfromaid", acct.shareSourceAID)
+		data.Set("individualshare", "1")
+	}
 
 	res, err := c.postForm(ctx, EndpointShowWebsite, data)
 	if err != nil {

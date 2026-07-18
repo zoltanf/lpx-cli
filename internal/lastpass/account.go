@@ -33,6 +33,14 @@ type Account struct {
 	// Timestamp in seconds (set by LastPass servers).
 	LastModifiedGMT string
 	LastTouch       string
+
+	// shareSourceAID, when non-empty, marks this upsert as the acceptance of an
+	// individual item share: the item is saved as an ordinary personal record
+	// that points back at the offer's account id via the show_website.php
+	// "sharedfromaid"/"individualshare" params. This is how the current web
+	// vault accepts individual shares — the legacy showacceptshare.php endpoint
+	// silently drops the item name. Set only by AcceptShare (same package).
+	shareSourceAID string
 }
 
 type encryptedAccount struct {
@@ -283,16 +291,16 @@ func decryptAccount(encrypted *encryptedAccount, encryptionKey []byte) (*Account
 		return nil, err
 	}
 	return &Account{
-		encrypted.id,
-		name,
-		username,
-		password,
-		string(url),
-		group,
-		"",
-		notes,
-		encrypted.lastModifiedGMT,
-		encrypted.lastTouch,
+		ID:              encrypted.id,
+		Name:            name,
+		Username:        username,
+		Password:        password,
+		URL:             string(url),
+		Group:           group,
+		Share:           "",
+		Notes:           notes,
+		LastModifiedGMT: encrypted.lastModifiedGMT,
+		LastTouch:       encrypted.lastTouch,
 	}, nil
 }
 

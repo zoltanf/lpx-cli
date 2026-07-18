@@ -2,9 +2,15 @@ package lastpass
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/binary"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -101,4 +107,109 @@ func TestParsePNDGWrongKey(t *testing.T) {
 	if _, err := parsePNDG(payload, other); err == nil {
 		t.Fatal("expected error decrypting with the wrong private key")
 	}
+}
+
+// captureClient is a fake HTTPClient that records posted form bodies keyed by
+// request path and returns a canned response per path. Used to assert the
+// accept wire contract without a live server.
+type captureClient struct {
+	got       map[string]url.Values
+	responses map[string]string
+}
+
+func (c *captureClient) Do(req *http.Request) (*http.Response, error) {
+	body, _ := io.ReadAll(req.Body)
+	form, _ := url.ParseQuery(string(body))
+	if c.got == nil {
+		c.got = map[string]url.Values{}
+	}
+	c.got[req.URL.Path] = form
+	resp, ok := c.responses[req.URL.Path]
+	if !ok {
+		resp = `<xmlresponse><result msg="ok"/></xmlresponse>`
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Length": {"1"}},
+		Body:       io.NopCloser(strings.NewReader(resp)),
+	}, nil
+}
+
+// TestAcceptShareUpsertContract verifies that accepting a share is an ordinary
+// account upsert (show_website.php) carrying the individual-share pointer, and
+// that the item NAME is transmitted encrypted — the fix for the historical
+// showacceptshare.php name-drop. See docs/individual-sharing.md.
+func TestAcceptShareUpsertContract(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	acct := &Account{
+		ID:             "0",
+		Name:           "My Shared Note",
+		Notes:          "the body",
+		Group:          "Temporary",
+		URL:            "http://sn",
+		shareSourceAID: "778899",
+	}
+	fake := &captureClient{responses: map[string]string{
+		EndpointLoginCheck:  `<response><ok accts_version="1"/></response>`,
+		EndpointShowWebsite: `<xmlresponse><result msg="accountadded" aid="424242"/></xmlresponse>`,
+	}}
+	c := &Client{
+		httpClient: fake,
+		baseURL:    "https://lastpass.test",
+		session:    &Session{Token: "tok", EncryptionKey: key},
+	}
+
+	result, err := c.upsert(context.Background(), acct)
+	if err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if result.Msg != "accountadded" || result.AccountID != "424242" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+
+	if _, hit := fake.got["/showacceptshare.php"]; hit {
+		t.Error("accept must not use the legacy showacceptshare.php endpoint")
+	}
+	form, ok := fake.got[EndpointShowWebsite]
+	if !ok {
+		t.Fatalf("accept did not post to %s; saw %v", EndpointShowWebsite, keysOf(fake.got))
+	}
+	if form.Get("sharedfromaid") != "778899" {
+		t.Errorf("sharedfromaid: got %q, want 778899", form.Get("sharedfromaid"))
+	}
+	if form.Get("individualshare") != "1" {
+		t.Errorf("individualshare: got %q, want 1", form.Get("individualshare"))
+	}
+	// The name must be present and encrypted (non-empty, not plaintext) — this
+	// is the field the old endpoint dropped.
+	name := form.Get("name")
+	if name == "" {
+		t.Fatal("name field is empty — the bug this fix addresses")
+	}
+	if name == acct.Name {
+		t.Error("name field was sent as plaintext, expected AES ciphertext")
+	}
+	dec, err := decryptItem([]byte(name), key)
+	if err != nil {
+		t.Fatalf("decrypt name: %v", err)
+	}
+	if dec != "My Shared Note" {
+		t.Errorf("decrypted name: got %q, want %q", dec, "My Shared Note")
+	}
+	// The Secure Note sentinel URL must stay hex-encoded plaintext so clients
+	// classify the accepted item as a note.
+	if form.Get("url") != hex.EncodeToString([]byte("http://sn")) {
+		t.Errorf("url: got %q, want hex(http://sn)", form.Get("url"))
+	}
+}
+
+func keysOf(m map[string]url.Values) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }

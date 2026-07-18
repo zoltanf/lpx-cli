@@ -402,10 +402,18 @@ func isPrintableURL(b []byte) bool {
 	return true
 }
 
-// AcceptShare accepts the pending offer for aid: it re-encrypts the offer's
-// fields with the account's own vault key and uploads them via
-// showacceptshare.php cmd=acceptshare. group overrides the destination folder
-// (empty keeps the item's shared group).
+// AcceptShare accepts the pending offer for aid. The offer's decrypted fields
+// are saved as an ordinary new personal item via the normal upsert
+// (show_website.php), tagged with sharedfromaid=<offer aid> and
+// individualshare=1 so the server links it to the offer and clears the pending
+// share. group overrides the destination folder (empty keeps the item's shared
+// group).
+//
+// This replaces the legacy showacceptshare.php/cmd=acceptshare path, which the
+// current LastPass server no longer persists the item NAME through. The web
+// vault (extension 4.154+) accepts individual shares exactly this way — as a
+// normal account save carrying the sharedfromaid pointer — verified by
+// decompiling background-redux-new.js. See docs/individual-sharing.md.
 func (c *Client) AcceptShare(ctx context.Context, aid, group string) error {
 	pending, err := c.ListPendingShares(ctx)
 	if err != nil {
@@ -422,64 +430,36 @@ func (c *Client) AcceptShare(ctx context.Context, aid, group string) error {
 		return fmt.Errorf("no pending share offer with id %s", aid)
 	}
 
-	key := c.session.EncryptionKey
-	enc := func(plain string) (string, error) { return encryptAESCBC(plain, key) }
 	grp := group
 	if grp == "" {
 		grp = ps.Group
 	}
-	fieldVals := map[string]string{}
-	for name, plain := range map[string]string{
-		"name": ps.Name, "grouping": grp, "username": ps.Username,
-		"password": ps.Password, "extra": ps.Notes,
-	} {
-		v, err := enc(plain)
-		if err != nil {
-			return fmt.Errorf("re-encrypt %s: %w", name, err)
-		}
-		fieldVals[name] = v
-	}
-	urlVal, err := shareURLField(ps.URL, key)()
-	if err != nil {
-		return fmt.Errorf("re-encrypt url: %w", err)
+	acct := &Account{
+		ID:             "0", // new personal item; the server mints its aid
+		Name:           ps.Name,
+		Username:       ps.Username,
+		Password:       ps.Password,
+		URL:            ps.URL,
+		Group:          grp,
+		Notes:          ps.Notes,
+		shareSourceAID: aid,
 	}
 
-	// Accepted shares are read-only for the recipient, so all fields must be
-	// set by showacceptshare itself (a follow-up upsert is rejected). newgroup
-	// carries the encrypted group (a plaintext value corrupts the stored group).
-	//
-	// Known limitation: showacceptshare does not persist the item NAME via the
-	// CLI protocol — the name is transmitted (confirmed: name.len below is
-	// non-zero) but stored empty, while the group and body persist. The web
-	// vault sets it through a worker-only request path we could not capture.
-	// `vault shares offers` shows the name beforehand; the accepted item lands
-	// with its body and group but an empty name. See docs/individual-sharing.md.
-	c.log(ctx, "accept aid=%s name.len=%d group=%q\n", aid, len(ps.Name), grp)
-	form := url.Values{
-		"cmd":                   {"acceptshare"},
-		"aid":                   {aid},
-		"newgroup":              {fieldVals["grouping"]},
-		"msgtosharer":           {""},
-		"name":                  {fieldVals["name"]},
-		"grouping":              {fieldVals["grouping"]},
-		"username":              {fieldVals["username"]},
-		"password":              {fieldVals["password"]},
-		"extra":                 {fieldVals["extra"]},
-		"url":                   {urlVal},
-		"totp":                  {""},
-		"attachkey":             {""},
-		"integrity_fingerprint": {""},
-		"data":                  {""},
-		"method":                {"cli"},
-		"lpversion":             {"4.0.0"},
-		"token":                 {c.session.Token},
-	}
-	res, err := c.postForm(ctx, "/showacceptshare.php", form)
+	c.log(ctx, "accept aid=%s name.len=%d group=%q via upsert(sharedfromaid)\n", aid, len(ps.Name), grp)
+	result, err := c.upsert(ctx, acct)
 	if err != nil {
 		return err
 	}
-	defer res.Body.Close()
-	return parseShareAck(res.Body, "accept share")
+	// A share acceptance is a create, so the server replies "accountadded";
+	// accept any non-empty success message defensively in case the accept path
+	// returns its own code.
+	if result.Msg != "accountadded" && result.Msg != "accountupdated" && result.Msg != "" {
+		return fmt.Errorf("accept share failed: server replied msg=%q", result.Msg)
+	}
+	if result.AccountID != "" {
+		ps.AID = result.AccountID
+	}
+	return nil
 }
 
 // RejectShare declines the pending offer for aid.

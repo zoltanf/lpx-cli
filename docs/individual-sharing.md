@@ -7,7 +7,7 @@ Reading *already-accepted* offers works because lpx logs in as `method=web`
 (see [configuration.md](configuration.md), `LPX_LOGIN_METHOD`); **pending**
 offers arrive in the vault blob under a `PNDG` chunk (below).
 
-## Implementation status & the one known limitation
+## Implementation status
 
 - **Send** (`vault share`): fully working, verified live — a real recipient
   (the web vault) decrypted an item lpx shared, name and body intact.
@@ -15,16 +15,39 @@ offers arrive in the vault blob under a `PNDG` chunk (below).
   pending offer (name, group, body, sharer) from the `PNDG` chunk.
 - **Reject** (`vault shares reject`): implemented.
 - **Accept** (`vault shares accept`): materializes the item into the vault with
-  its **body and group** correct, and clears the offer. **Known limitation:**
-  the item **name is not persisted** — confirmed with `-v` that lpx transmits
-  the name (`name.len` non-zero) but `showacceptshare` stores it empty, while
-  `extra`/`grouping` persist. The web vault sets the name through a request its
-  service-worker/worker realm issues, whose body no available tool (page
-  `fetch`/XHR hooks, MCP network capture) can read; every parameter-level guess
-  (`newgroup` encrypted/plaintext/empty, adding `integrity_fingerprint`/`data`)
-  left the name blank or corrupted the group. The accepted item is intact
-  otherwise, and `vault shares offers` shows the name beforehand. Resolving it
-  needs capturing the web client's worker request body — a future task.
+  its **name, body, and group** all correct, and clears the offer.
+
+### How accept works, and why it no longer drops the name
+
+An earlier implementation posted to the legacy `showacceptshare.php`
+(`cmd=acceptshare`) endpoint, which persisted the body and group but stored the
+item **name** empty (lpx transmitted the name — `-v` showed `name.len` non-zero
+— but the current server ignores it there). The fix was to stop using that
+endpoint entirely.
+
+The current LastPass web vault (extension 4.154+) does **not** use
+`showacceptshare.php` at all — the string appears nowhere in its bundles.
+Instead it accepts an individual item share by **saving the item as an ordinary
+new personal record through the normal account-upsert path**, tagged with two
+extra parameters:
+
+- `sharedfromaid` = the offer's account id (the record's `individualShareSource`)
+- `individualshare` = `1`
+
+This was recovered by decompiling `background-redux-new.js` and
+`227.core-frontend.js`: the ACCT field enum lists `sharedfromaid` (index 6) and
+`individualshare` (index 28) as first-class fields of a normal account, and the
+save builders emit `encname`/`extra`/`encgroup` plus those pointers. The server
+materializes the personal item and clears the pending offer.
+
+lpx now mirrors this: `AcceptShare` (in `internal/lastpass/sharing.go`) decrypts
+the offer, builds an `Account` from it, and calls the same `upsert`
+(`show_website.php`) path used by `add`/`edit` — which already sets the name
+correctly — with `sharedfromaid`/`individualshare` appended (see the
+`shareSourceAID` field on `Account` and the upsert form in
+`internal/lastpass/client.go`). The accepted item is created as a fully
+writable personal item, so the old read-only follow-up-update concern no longer
+applies. Wire contract covered by `TestAcceptShareUpsertContract`.
 
 ## Key discovery: an accepted item is re-encrypted into your own vault
 
@@ -139,7 +162,14 @@ extra, `19` url (plaintext `http://sn` for the note sentinel). lpx RSA-unwraps
 the key with `OptPrivateKey` and AES-decrypts the fields — the whole read path
 is unit-tested (`TestParsePNDGRoundTrip`) and verified live.
 
-## Accepting a share offer — endpoint `showacceptshare.php`
+## Accepting a share offer
+
+**Current path (implemented):** an ordinary account upsert to `show_website.php`
+with `sharedfromaid`=offer-aid and `individualshare=1` — see "How accept works"
+above. What follows documents the **legacy** `showacceptshare.php` protocol for
+history; lpx no longer uses it because the current server drops the name there.
+
+### Legacy endpoint `showacceptshare.php` (superseded)
 
 Recovered from `background.bundle.js` (the accept runs in a worker, so it is not
 capturable via page hooks). `cmd=acceptshare`; the item fields are

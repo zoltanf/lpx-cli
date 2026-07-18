@@ -86,12 +86,15 @@ Added `vault share` and `vault shares offers`/`accept`/`reject`, reverse-
 engineered live from the web vault (protocol in
 [individual-sharing.md](individual-sharing.md)). **Send** is fully validated
 cross-account (a real recipient decrypted an lpx-shared item, name+body intact).
-**Offers** and **reject** work. **Accept** materializes the item with body and
-group correct but does not persist the item **name** — confirmed a server-side
-quirk of `showacceptshare` (lpx transmits the name; the server stores it empty),
-not fixable without capturing the web client's worker-realm request. The only
-new crypto is RSA-OAEP-SHA1 (sharing-key wrap/unwrap), unit-tested. This is a
-fast-follow feature and its accept-name gap should not block the v1 release.
+**Offers** and **reject** work. **Accept** now materializes the item with its
+**name, body, and group** all correct: it was rerouted off the legacy
+`showacceptshare.php` (which drops the name on the current server) onto an
+ordinary account upsert (`show_website.php`) carrying `sharedfromaid` +
+`individualshare=1` — exactly how the current web vault accepts individual
+shares (recovered by decompiling extension 4.154's bundles). Wire contract
+covered by `TestAcceptShareUpsertContract`; **still needs one live cross-account
+confirmation** that the upsert clears the pending offer server-side. The only
+new crypto is RSA-OAEP-SHA1 (sharing-key wrap/unwrap), unit-tested.
 
 ## Live-test gate
 
