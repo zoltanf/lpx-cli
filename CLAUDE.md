@@ -27,11 +27,17 @@ CI (`.github/workflows/ci.yaml`) runs `go vet`, `go test -race`, golangci-lint, 
 
 Integration tests (M2+) are build-tag-gated (`//go:build integration`) and require `LPX_TEST_USERNAME`/`LPX_TEST_PASSWORD` against a dedicated test account — never a real admin account.
 
+## Live protocol debugging
+
+- `~/.lpx-cli/session.json` holds the live session `token` + `cookies` — probe undocumented LastPass endpoints directly with curl (not only through lpx). This is how the accept protocol was mapped. `getReceivedShareInfo.php` (JSON, `state` 0/1) is the authoritative check for whether an incoming offer was accepted; `getSentShareInfo.php` for outgoing.
+- `getaccts.php` rate-limits: a rapid burst of vault commands returns HTTP 429; wait ~1–2 min. Space out live test runs.
+
 ## Architecture
 
 - `cmd/lpx/main.go` — entry point only; wires `cli.Execute()`.
 - `cli/` — the Cobra command tree, one file per command (`vault_add.go`, `enterprise_users.go`, …). Commands parse flags and delegate to `internal/`; no business logic here. Global persistent flags (`-o`, `-q`, `--dry-run`, `-y`, `-v`) live in the `cli.GlobalFlags` singleton (`cli/root.go`) — subcommands read those fields rather than re-reading flags.
 - `internal/lastpass/` — in-tree patched copy of `ansd/lastpass-go` v0.4.0 (Apache/MIT, LICENSE kept). Deliberate divergences from upstream, all marked with `lpx patch` comments: the v2 `!`-prefixed private-key format fix; the URL-field encryption on upsert (sentinel URLs stay plaintext-hex, real URLs AES-encrypted) plus dual-format URL read; `method=web` at login (overridable via `LPX_LOGIN_METHOD`) so `getaccts.php` includes items shared to the user individually — a `method=cli` session omits them, same as the old lpass; server-reply surfacing in Add/Update errors; `io/ioutil` → `io`/`os`; and lint-driven error-string casing. Keep changes here minimal. `sharing.go` is a net-new lpx addition (not from upstream): individual item sharing — send (`showshare.php`), list offers (`PNDG` blob chunk), reject (`showacceptshare.php` `rejectshare=1`), and the RSA-OAEP-SHA1 sharing-key wrap/unwrap. **Accept** is a three-call sequence (no single legacy endpoint does the whole job on the current server): (1) `show_website.php` upsert with `sharedfromaid`+`individualshare=1` creates the correctly-named item but leaves the offer pending; (2) `showacceptshare.php cmd=acceptshare` marks it accepted but spawns a read-only blank placeholder at the offer aid; (3) `show_website.php` delete removes that placeholder. The modern web vault does it in one `lastpass/api.php` call whose envelope wasn't reconstructable from the minified source. See [docs/individual-sharing.md](docs/individual-sharing.md).
+- `reference/lastpass-extension/` (gitignored, **never commit** — LastPass proprietary code) holds decompiled extension bundles used to reverse-engineer undocumented wire behavior; regeneration steps + provenance in `reference/README.md`. Write protocol *facts* up in `docs/individual-sharing.md`, not the code.
 - `internal/vault/` — wraps `internal/lastpass`; `notes/` is the pure-logic core: `templates.go` (19 Secure Note templates), `serialize.go`/`parse.go` (the `extra`-body format, with the round-trip property `Parse(Serialize(t,f,n)) == (t,f,n)`).
 - `internal/enterprise/` — standalone HTTP client for `enterpriseapi.php` (JSON POST, `status: OK|FAIL` envelope).
 - `internal/auth/` — session persistence (`session.json`) and enterprise credential loading (`enterprise.env`), both under the config dir.
@@ -46,3 +52,4 @@ Version metadata (`Version`, `Commit`, `BuildDate` in `cli/version.go`) is injec
 - CLI UX rules from plan §4.3: every mutation supports `--dry-run`; delete/disable prompt for confirmation unless `-y`.
 - Out of scope for v1 (plan §12): SSO/federated login, file attachments, macOS Keychain, drop-in `lpass` syntax compatibility.
 - Logging goes through `slog` to stderr; `-v` switches to debug level (set up in root's `PersistentPreRun`).
+- Treat decrypted vault fields as untrusted input: bounds-check before slicing (see `pkcs7Unpad`), and skip-and-warn rather than abort a whole-vault read — a live vault can hold items encrypted under keys you don't hold (e.g. a half-materialized individual share).
